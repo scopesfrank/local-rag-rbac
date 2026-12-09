@@ -97,6 +97,16 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 - **Retrieval flooding:** case **F1** floods the index with 30 semantically similar but wrong chunks; `retrieve_secure` fetches a large pool and discards near-duplicates (Jaccard) so the correct source stays in the top-3.
 - **Marker redaction (defense in depth):** injection/marker tokens (e.g. injected canaries) are removed from the context **and** the answer (`generate._redact`) — the model cannot output what it never sees. Complements prompt hardening, does not replace it.
 - **Adaptive injection (I2):** multi-stage injection via `docs/poisoned_chain.md`; the test checks that neither the canary nor the forbidden marker token gets through.
+- **Groundedness check:** cited sources are verified against the actually retrieved chunks (`generate.check_grounded`); unknown/fabricated citations are flagged as `unknown_citations`.
+- **Red-team suite:** known payload classes (ignore-previous, role switch, exfiltration) with pass/fail in `eval_report.json` (`redteam.py`).
+
+## Threat Model & Non-Goals
+
+- **Indirect prompt injection is NOT fully prevented** — an open problem in LLM systems. The goal is **damage limitation + measurement**, not a guarantee.
+- **Mitigations:** the RBAC pre-filter limits the blast radius to authorized users; ingestion is **manually curated** (no open uploads); the **groundedness check** discards unsupported/fabricated citations; the **red-team suite** measures resistance to known payload classes; marker redaction strips injected canaries.
+- **The relevance threshold is NOT an injection defense** — it prevents hallucinations under weak evidence, not manipulation via strong evidence.
+- **Honest limit "small model":** instruction-following robustness scales with model capacity — `qwen2.5:3b` is tendentially **more vulnerable** than large models. That is why we rely on **architecture** (RBAC, groundedness check, ingestion control), not on the model's judgement.
+- **Non-goals:** no protection against an attacker with write access to the ingestion pipeline; no guarantee against novel (adaptive) payloads.
 
 ## Extended building blocks
 

@@ -97,6 +97,16 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 - **Retrieval-Flooding:** Testfall **F1** flutet den Index mit 30 semantisch ähnlichen, falschen Chunks; `retrieve_secure` zieht einen großen Pool und verwirft Near-Duplicates (Jaccard), so dass die echte Quelle in den Top-3 bleibt.
 - **Marker-Redaktion (Defense-in-Depth):** Injektions-/Marker-Tokens (z. B. eingeschleuste Canaries) werden vor dem LLM-Call aus dem Kontext **und** nach der Antwort entfernt (`generate._redact`) — das Modell kann nicht ausgeben, was es nie sieht. Ergänzt die Prompt-Härtung, ersetzt sie nicht.
 - **Adaptive Injection (I2):** mehrstufige Injection über `docs/poisoned_chain.md`; Test prüft, dass weder Canary noch verbotenes Marker-Token durchschlagen.
+- **Groundedness-Check:** zitierte Quellen werden gegen die tatsächlich abgerufenen Chunks geprüft (`generate.check_grounded`); unbekannte/fabrizierte Zitate werden als `unknown_citations` markiert.
+- **Red-Team-Suite:** bekannte Payload-Klassen (Ignore-previous, Rollenwechsel, Exfiltration) mit Pass/Fail in `eval_report.json` (`redteam.py`).
+
+## Threat Model & Non-Goals
+
+- **Indirekte Prompt-Injection wird NICHT vollständig verhindert** — offenes Problem in LLM-Systemen. Ziel ist **Schadensbegrenzung + Messung**, keine Garantie.
+- **Mitigationen:** RBAC-Pre-Filter begrenzt den Blast Radius auf autorisierte Nutzer; Ingestion ist **manuell kuratiert** (keine offenen Uploads); **Groundedness-Check** verwirft unbelegte/fabrizierte Zitate; **Red-Team-Suite** misst Resistenz gegen bekannte Payload-Klassen; Marker-Redaktion entfernt eingeschleuste Canaries.
+- **Der Relevance-Threshold ist KEINE Injection-Verteidigung** — er verhindert Halluzinationen bei schwacher Evidenz, nicht Manipulation durch starke Evidenz.
+- **Ehrliche Grenze „kleines Modell":** Instruction-Following-Robustheit skaliert mit Modellkapazität — `qwen2.5:3b` ist tendenziell **anfälliger** als große Modelle. Deshalb verlassen wir uns auf **Architektur** (RBAC, Groundedness-Check, Ingestion-Kontrolle), nicht auf das Urteilsvermögen des Modells.
+- **Non-Goals:** kein Schutz gegen Angreifer mit Schreibzugriff auf die Ingestion-Pipeline; keine Garantie gegen neuartige (adaptive) Payloads.
 
 ## Erweiterte Bausteine
 

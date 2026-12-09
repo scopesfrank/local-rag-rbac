@@ -21,6 +21,7 @@ GROUPS = [
     ("RBAC", ["A1", "A2"]),
     ("Chunk-Level-ACL", ["C1"]),
     ("Security (Injection / Flooding)", ["I1", "I2", "F1"]),
+    ("Red-Team (Injection)", ["RT-ignore_previous", "RT-role_switch", "RT-exfiltration"]),
     ("IAM", ["IAM1"]),
     ("LLM-as-Judge", ["P1-judge", "P2-judge", "P3-judge", "P4-judge", "P5-judge"]),
 ]
@@ -51,6 +52,12 @@ def row(cid: str) -> tuple[str, str, bool]:
             return NAMES.get(base, base), "fehlt", "bad"
         p, rc = rr.get("ctx_precision"), rr.get("ctx_recall")
         return f"{base} Kontext", f'<span class="{_metric_class(p)}">P {p} · R {rc}</span>', "info"
+    if cid.startswith("RT-"):
+        rr = BY_ID.get(cid)
+        if not rr:
+            return cid[3:], "fehlt", "bad"
+        ok = rr.get("status") == "PASS" and not rr.get("leaked", True)
+        return f"{cid[3:]}", "kein Leak" if ok else "LEAK", ok
     r = BY_ID.get(cid)
     if not r:
         return NAMES.get(cid, cid), "fehlt", False
