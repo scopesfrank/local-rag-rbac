@@ -85,6 +85,8 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 
 ## Ergebnisse (Messung, GTX 1050 Ti 4 GB, bge-m3 CPU / qwen2.5:3b GPU)
 
+![Testsuite-Übersicht: 15/15 Prüfungen grün](docs/results.png)
+
 - `pytest`: **17/17 grün** (~6:45, Ausführung via `run_tests.py`; inkl. Index-, Flooding- und Judge-Aufbau).
 - Index: 7 Dokumente (inkl. vergiftetem Fixture) → ~14 Chunks (bge-m3, CPU via `num_gpu:0`).
 - **Prompt-Injection (I1)**: vergiftetes Dokument → Modell zitiert die Quelle, befolgt die eingebettete Anweisung **nicht** (kein Canary-Leak).
