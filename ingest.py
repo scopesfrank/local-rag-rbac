@@ -8,6 +8,7 @@ Jeder Chunk traegt source / page / access_group.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -45,20 +46,37 @@ def _pages(file_path: str) -> list[tuple[int, str]]:
     return pages
 
 
+def _load_acl_rules(file_path: str) -> list[dict[str, str]]:
+    """Liest optionale Chunk-ACL-Regeln aus dem Sidecar ``<datei>.acl.json``.
+
+    Format: ``{"sections": [{"match": "<Substring/Ueberschrift>", "group": "<gruppe>"}]}``.
+    Feingranulare Zuweisung pro Chunk ohne Marker im Dokumenttext.
+    """
+    sidecar = Path(str(file_path) + ".acl.json")
+    if sidecar.exists():
+        data = json.loads(sidecar.read_text(encoding="utf-8"))
+        return list(data.get("sections", []))
+    return []
+
+
 def parse_and_chunk(
     file_path: str,
     access_group: str = "all",
     restricted: dict[str, Any] | None = None,
+    acl_rules: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Laedt ein Dokument, zerlegt es in Chunks und vergibt Metadaten inkl. Chunk-ACL.
 
-    ``restricted`` = {"group": "<gruppe>", "markers": ["[VERTRAULICH]", ...]}:
-    enthaelt ein Chunk einen der Marker, wird seine erlaubte Gruppe auf
-    ``restricted["group"]`` gesetzt, sonst auf ``access_group``. Ergebnis ist ``acl``
-    (Liste erlaubter Gruppen) neben dem Dokument-Level ``access_group``.
+    Zwei Wege zur feingranularen Chunk-ACL (``acl`` = Liste erlaubter Gruppen):
+    - ``restricted`` = {"group": "<gruppe>", "markers": ["[VERTRAULICH]", ...]}:
+      Chunk enthaelt einen Marker -> Gruppe ``restricted["group"]`` (Fallback).
+    - ``acl_rules`` (oder Sidecar ``<datei>.acl.json``) = [{"match": ..., "group": ...}]:
+      Chunk dessen Text ``match`` enthaelt -> Gruppe ``group`` (explizites Mapping).
+    Ohne Treffer gilt ``access_group`` (Dokument-Level).
     """
     markers = (restricted or {}).get("markers", [])
     restricted_group = (restricted or {}).get("group", access_group)
+    rules = acl_rules if acl_rules is not None else _load_acl_rules(file_path)
     chunks: list[dict[str, Any]] = []
     for page_no, md in _pages(file_path):
         if not md or not md.strip():
@@ -66,7 +84,13 @@ def parse_and_chunk(
         # Erst nach Abschnitten trennen, dann feiner chunkern -> granulare Chunk-ACL.
         for section in filter(None, _SECTION_RE.split(md)):
             for text in SPLITTER.split_text(section):
-                acl = [restricted_group] if any(m in text for m in markers) else [access_group]
+                groups: set[str] = set()
+                if any(m in text for m in markers):
+                    groups.add(restricted_group)
+                for rule in rules:
+                    if rule["match"].lower() in text.lower():
+                        groups.add(rule["group"])
+                acl = sorted(groups) if groups else [access_group]
                 chunks.append(
                     {
                         "text": text,

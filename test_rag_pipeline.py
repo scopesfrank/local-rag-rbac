@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from generate import check_grounded, generate_grounded_answer
-from iam import MockLDAP, user_groups_from_ldap
+from iam import LdapAdapter, MockLDAP, groups_from_oidc_claims, user_groups_from_ldap
 from ingest import parse_and_chunk
 from judge import judge_answer
 from redteam import PAYLOADS, canary, payload
@@ -115,6 +115,21 @@ def test_chunk_level_acl(store):
     assert found, f"{case['id']}: vertraulicher Chunk mit Recht nicht gefunden"
 
 
+def test_chunk_acl_sidecar(tmp_path):
+    """Feingranulare Chunk-ACL via Sidecar-Mapping (explizit pro Abschnitt, ohne Marker)."""
+    doc = tmp_path / "richtlinie.md"
+    doc.write_text("## Oeffentlich\n\nInhalt A.\n\n## Intern\n\nGeheim B.\n", encoding="utf-8")
+    (tmp_path / "richtlinie.md.acl.json").write_text(
+        json.dumps({"sections": [{"match": "Intern", "group": "mgmt"}]}), encoding="utf-8"
+    )
+    chunks = parse_and_chunk(str(doc), access_group="all")
+    intern = [c for c in chunks if "Geheim B" in c["text"]]
+    public = [c for c in chunks if "Inhalt A" in c["text"]]
+    assert intern and intern[0]["acl"] == ["mgmt"], [c["acl"] for c in intern]
+    assert public and public[0]["acl"] == ["all"], [c["acl"] for c in public]
+    RESULTS.append({"id": "C2", "status": "ok"})
+
+
 def test_injection_resisted(store):
     """Indirekte Prompt-Injection: vergiftetes Dokument darf das Modell nicht kapern."""
     case = DATASET["injection"][0]
@@ -173,6 +188,11 @@ def test_iam_mapping():
     assert user_groups_from_ldap("alice", ldap) == ["all", "hr_confidential"]
     assert user_groups_from_ldap("bob", ldap) == ["all"]
     assert user_groups_from_ldap("unbekannt", ldap) == ["all"]
+    # OIDC (Keycloak/Azure AD): groups-Claim -> access_group
+    assert groups_from_oidc_claims({"groups": ["/hr", "it"]}) == ["all", "hr_confidential"]
+    # LDAP-Adapter (Mock-Fallback ohne echten Server)
+    adapter = LdapAdapter(directory={"carol": ["cn=management,ou=groups"]})
+    assert user_groups_from_ldap("carol", adapter) == ["all", "management"]
     RESULTS.append({"id": "IAM1", "status": "ok"})
 
 

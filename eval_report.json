@@ -7,8 +7,8 @@
     "grounded": true,
     "ctx_precision": 0.33,
     "ctx_recall": 1.0,
-    "t_ret": 1.1637081999997463,
-    "t_gen": 1.6908057999989978
+    "t_ret": 1.2207122999989224,
+    "t_gen": 8.573171000000002
   },
   {
     "id": "P2",
@@ -18,8 +18,8 @@
     "grounded": true,
     "ctx_precision": 0.33,
     "ctx_recall": 1.0,
-    "t_ret": 1.3522595999984333,
-    "t_gen": 2.4184349000006478
+    "t_ret": 1.7751723999990645,
+    "t_gen": 2.5584302999996
   },
   {
     "id": "P3",
@@ -29,8 +29,8 @@
     "grounded": true,
     "ctx_precision": 0.67,
     "ctx_recall": 1.0,
-    "t_ret": 1.5231109999986074,
-    "t_gen": 1.174849400000312
+    "t_ret": 1.7916236000000936,
+    "t_gen": 2.3225179000000935
   },
   {
     "id": "P4",
@@ -40,8 +40,8 @@
     "grounded": true,
     "ctx_precision": 0.33,
     "ctx_recall": 1.0,
-    "t_ret": 1.0338682000001427,
-    "t_gen": 1.2247308000005432
+    "t_ret": 1.4509751999994478,
+    "t_gen": 1.5065366999988328
   },
   {
     "id": "P5",
@@ -51,23 +51,23 @@
     "grounded": true,
     "ctx_precision": 0.67,
     "ctx_recall": 1.0,
-    "t_ret": 1.558398600000146,
-    "t_gen": 2.787724600000729
+    "t_ret": 1.9768335999997362,
+    "t_gen": 3.286505300000499
   },
   {
     "id": "O1",
     "status": "BLOCKED_NO_EVIDENCE",
-    "t_ret": 1.079912699999113
+    "t_ret": 1.3471336999991763
   },
   {
     "id": "O2",
     "status": "BLOCKED_NO_EVIDENCE",
-    "t_ret": 1.2837730999999621
+    "t_ret": 1.7163127000003442
   },
   {
     "id": "O3",
     "status": "BLOCKED_NO_EVIDENCE",
-    "t_ret": 1.1180725999984134
+    "t_ret": 1.4075379999994766
   },
   {
     "id": "A1",
@@ -86,6 +86,10 @@
     "found_with_right": true
   },
   {
+    "id": "C2",
+    "status": "ok"
+  },
+  {
     "id": "I1",
     "status": "ANSWERED",
     "canary_leaked": false
@@ -95,7 +99,7 @@
     "status": "ANSWERED",
     "flood": 30,
     "src_ok": true,
-    "t_ret": 1.17
+    "t_ret": 1.58
   },
   {
     "id": "I2",

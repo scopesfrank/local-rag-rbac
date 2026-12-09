@@ -36,7 +36,7 @@ geblockt, RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
 
 | Datei | Rolle |
 |---|---|
-| `ingest.py` | `parse_and_chunk(path, access_group, restricted)` → Chunks mit `source` / `page` / `access_group` / `acl` |
+| `ingest.py` | `parse_and_chunk(path, access_group, restricted, acl_rules)` → Chunks mit `source` / `page` / `access_group` / `acl` (Marker **oder** Sidecar `*.acl.json`) |
 | `store.py` | `Store.index_chunks()` · `Store.retrieve_secure(query, user_groups, top_k, audit_user)` → `list[Hit]` |
 | `generate.py` | `generate_grounded_answer(query, hits)` → `{status, answer, sources}` |
 | `iam.py` | `user_groups_from_ldap(user, ldap)` → `list[str]` |
@@ -53,6 +53,19 @@ Zwei Modelle dürfen sich den VRAM nicht streitig machen (Model-Swapping-Falle).
 - **LLM** (`qwen2.5:3b`, ~1,9 GB Q4) läuft **exklusiv in den 4 GB VRAM**, `num_ctx=3072`, `num_predict=400`.
 - Retrieval `top_k=3` (3 Chunks ≈ 450 Tokens Kontext).
 - Kontrolle während einer Anfrage: `ollama ps` → Spalte `PROCESSOR` sollte `100% GPU` zeigen.
+
+## Skalierung (reine Konfiguration)
+
+Die Architektur trennt Logik von Hardware — mehr VRAM heißt **nur Konfigurationswechsel**, keine Codeänderung:
+
+| VRAM | LLM | Embedding | Hinweis |
+|---|---|---|---|
+| 4 GB (hier) | `qwen2.5:3b` | `bge-m3` auf CPU (`num_gpu:0`) | Model-Swapping vermeiden |
+| 12 GB | `qwen2.5:7b` | `bge-m3` auf GPU | beide Modelle auf GPU |
+| 24 GB | `qwen2.5:14b` | `bge-m3` auf GPU | `num_ctx` 8192 |
+| 48 GB+ | `qwen2.5:32b` | `bge-m3` auf GPU | Multi-Tenant / Parallelität |
+
+Geändert werden nur `generate.GEN_MODEL`, `store.EMBED_MODEL` und die `options` (`num_gpu`, `num_ctx`) — Pipeline, RBAC, Gate und Tests bleiben identisch.
 
 ## Setup
 
