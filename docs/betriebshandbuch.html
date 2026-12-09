@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="utf-8"><title>IT-Betriebshandbuch</title></head>
+<body>
+<h1>IT-Betriebshandbuch der Acme Corp.</h1>
+
+<h2>1. Geltungsbereich</h2>
+<p>Dieses Handbuch beschreibt den Betrieb der IT-Infrastruktur der Acme Corp. Es richtet sich an Systemadministratoren, den IT-Support und technisch Verantwortliche in den Fachabteilungen. Ziel ist ein einheitlicher, nachvollziehbarer Betrieb aller Server, Netze und Dienste. Abweichungen beduerfen der dokumentierten Freigabe durch die IT-Leitung.</p>
+
+<h2>2. Serverbetrieb</h2>
+<p>Alle Produktivserver werden taeglich ueberwacht. Kritische Dienste laufen redundant auf mindestens zwei Knoten. Aenderungen an Produktivsystemen erfolgen ausschliesslich ueber ein Change-Ticket und werden im Wartungsfenster zwischen 22:00 und 05:00 Uhr durchgefuehrt. Jeder Server ist mit einem Monitoring-Agenten ausgestattet, der CPU, RAM, Plattenplatz und Dienstverfuegbarkeit erfasst. Schwellwert-Alarme werden an das Bereitschaftstelefon weitergeleitet.</p>
+
+<h2>3. Patch- und Update-Management</h2>
+<p>Sicherheitsupdates werden monatlich eingespielt. Kritische Schwachstellen mit einem CVSS-Score ab 9.0 werden innerhalb von 72 Stunden behoben. Vor jedem Patchlauf wird ein Snapshot erstellt, um ein Rollback zu ermoeglichen. Nach dem Patchlauf erfolgt ein Verifikationslauf der Kernanwendungen.</p>
+
+<h2>4. Benutzer- und Rechteverwaltung</h2>
+<p>Berechtigungen folgen dem Prinzip der minimalen Rechte. Neue Konten werden ueber ein Ticket beantragt und von der jeweiligen Fuehrungskraft freigegeben. Beim Austritt eines Mitarbeiters werden alle Zugaenge binnen eines Arbeitstages deaktiviert. Zentrale Verzeichnisdienste bilden die Grundlage fuer die Authentifizierung.</p>
+
+<h2>5. Notfall- und Wiederanlaufplan</h2>
+<p>Fuer den Ausfall kritischer Systeme gilt ein gestufter Wiederanlaufplan. Die zulaessige Ausfallzeit (RTO) fuer die Kernsysteme betraegt vier Stunden, der maximal tolerierbare Datenverlust (RPO) eine Stunde. Der Plan wird halbjaehrlich in einer Uebung getestet und anschliessend dokumentiert.</p>
+
+<h2>6. Dokumentationspflichten</h2>
+<p>Jede Aenderung an der Infrastruktur wird im Systemhandbuch nachgefuehrt. Netzplaene, IP-Adresslisten und Serverinventar sind aktuell zu halten. Die Dokumentation ist Bestandteil der internen Revision und wird jaehrlich geprueft.</p>
+</body>
+</html>
