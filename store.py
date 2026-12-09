@@ -88,7 +88,12 @@ class Store:
         return len(points)
 
     def retrieve_secure(
-        self, query: str, user_groups: list[str], top_k: int = 3
+        self,
+        query: str,
+        user_groups: list[str],
+        top_k: int = 3,
+        audit_user: str | None = None,
+        audit_path: str | None = None,
     ) -> list[Hit]:
         query_vector = get_embedding(query)
         # Harter Pre-Filter auf Chunk-Ebene: nur Chunks, fuer die der Nutzer Rechte hat.
@@ -120,6 +125,10 @@ class Store:
                 picked.append(h)
             if len(picked) >= top_k:
                 break
+        if audit_user:
+            from audit import log_retrieval
+
+            log_retrieval(audit_user, user_groups, query, picked, path=audit_path)
         return picked
 
 

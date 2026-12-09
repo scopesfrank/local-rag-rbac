@@ -24,6 +24,7 @@ build/
 coverage/
 .ipynb_checkpoints/
 pytest_run.log
+audit/
 
 # OS
 .DS_Store

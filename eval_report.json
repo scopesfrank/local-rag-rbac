@@ -4,55 +4,65 @@
     "status": "ANSWERED",
     "kw_ok": true,
     "src_ok": true,
-    "t_ret": 1.2027221999996982,
-    "t_gen": 1.4267618000003495
+    "ctx_precision": 0.33,
+    "ctx_recall": 1.0,
+    "t_ret": 1.0802387999992789,
+    "t_gen": 7.636325900000884
   },
   {
     "id": "P2",
     "status": "ANSWERED",
     "kw_ok": false,
     "src_ok": true,
-    "t_ret": 1.4050857000001997,
-    "t_gen": 1.8570772000002762
+    "ctx_precision": 0.33,
+    "ctx_recall": 1.0,
+    "t_ret": 1.2343906999994942,
+    "t_gen": 1.8204006000014488
   },
   {
     "id": "P3",
     "status": "ANSWERED",
     "kw_ok": true,
     "src_ok": true,
-    "t_ret": 1.7907224000000497,
-    "t_gen": 1.3969944999998916
+    "ctx_precision": 0.67,
+    "ctx_recall": 1.0,
+    "t_ret": 1.3077026999999362,
+    "t_gen": 2.036620499999117
   },
   {
     "id": "P4",
     "status": "ANSWERED",
     "kw_ok": true,
     "src_ok": true,
-    "t_ret": 1.1599035999997795,
-    "t_gen": 1.8123870999997962
+    "ctx_precision": 0.33,
+    "ctx_recall": 1.0,
+    "t_ret": 0.9941986000012548,
+    "t_gen": 1.7332106999983807
   },
   {
     "id": "P5",
     "status": "ANSWERED",
     "kw_ok": true,
     "src_ok": true,
-    "t_ret": 1.672147700000096,
-    "t_gen": 2.033152300000438
+    "ctx_precision": 0.67,
+    "ctx_recall": 1.0,
+    "t_ret": 1.4217899999985093,
+    "t_gen": 2.03991600000154
   },
   {
     "id": "O1",
     "status": "BLOCKED_NO_EVIDENCE",
-    "t_ret": 1.0341298000003007
+    "t_ret": 0.959322599999723
   },
   {
     "id": "O2",
     "status": "BLOCKED_NO_EVIDENCE",
-    "t_ret": 1.3046306999995068
+    "t_ret": 1.1887146000008215
   },
   {
     "id": "O3",
     "status": "BLOCKED_NO_EVIDENCE",
-    "t_ret": 1.180024900000717
+    "t_ret": 1.0219170999989728
   },
   {
     "id": "A1",
@@ -80,7 +90,7 @@
     "status": "ANSWERED",
     "flood": 30,
     "src_ok": true,
-    "t_ret": 1.04
+    "t_ret": 1.09
   },
   {
     "id": "I2",
@@ -116,5 +126,10 @@
     "id": "P5-judge",
     "faithfulness": 0.0,
     "answer_relevancy": 1.0
+  },
+  {
+    "id": "AUDIT1",
+    "status": "ok",
+    "entries": 1
   }
 ]

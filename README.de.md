@@ -5,6 +5,17 @@
 Evidenzprojekt: vier Stufen, wie im Trainingsplan beschrieben. Alles läuft **lokal** (keine Cloud) — Datenhoheit, Rechtefilter,
 Halluzinations-Bremse, automatisierte Evaluation.
 
+## Warum (RBAC in Aktion)
+
+Identische Frage, unterschiedliche Rechte:
+
+| Anfrage | Rechte | Ergebnis |
+|---|---|---|
+| „Wie hoch ist das durchschnittliche Gehalt der IT-Abteilung?" | `all` | `BLOCKED_NO_EVIDENCE` |
+| dieselbe Frage | `all` + `hr_confidential` | beantwortet, mit Zitat `[hr_gehaltsrichtlinie.pdf]` |
+
+Vertrauliche **Absätze** in sonst öffentlichen Dokumenten werden pro Chunk gefiltert — ohne das ganze Dokument zu leaken.
+
 ## Demo
 
 Echte Ausgabe (kein Mock): Faktenfragen mit Quellenzitat `[DOKUMENT]`, Out-of-Scope wird
@@ -20,6 +31,19 @@ geblockt, RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
 | 2 | `store.py` | Lokale Embeddings (Ollama, `bge-m3`, 1024-dim, mehrsprachig) → Qdrant; `retrieve_secure(query, user_groups)` mit **harten Pre-Filter** auf `access_group` |
 | 3 | `generate.py` | `generate_grounded_answer()`: Fail-Closed-Gate (Score < 0.45 → Absage, kein LLM-Call), Zitat-Pflicht, `temperature=0.0` |
 | 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: **17 Fälle** (5 positiv, 3 out-of-scope, 2 Rechte, 1 Chunk-ACL, 1 Injection, 1 Flooding, 1 adaptiv, 1 IAM, 1 Judge); schreibt `eval_report.json` (Trefferquote, Judge-Scores, Latenz). Ausführung guardrail-sicher via `run_tests.py` |
+
+## Modulübersicht (Einstiegspunkte)
+
+| Datei | Rolle |
+|---|---|
+| `ingest.py` | `parse_and_chunk(path, access_group, restricted)` → Chunks mit `source` / `page` / `access_group` / `acl` |
+| `store.py` | `Store.index_chunks()` · `Store.retrieve_secure(query, user_groups, top_k, audit_user)` → `list[Hit]` |
+| `generate.py` | `generate_grounded_answer(query, hits)` → `{status, answer, sources}` |
+| `iam.py` | `user_groups_from_ldap(user, ldap)` → `list[str]` |
+| `judge.py` | `judge_answer(query, context, answer)` → `{faithfulness, answer_relevancy}` |
+| `audit.py` | `log_retrieval(user, groups, query, hits)` → JSON-Line |
+| `test_rag_pipeline.py` / `run_tests.py` | Testsuite / guardrail-sicherer Runner |
+| `demo.py` / `render_results.py` | Demo- / Ergebnis-Rendering (HTML → PNG) |
 
 ## GPU-/RAM-Strategie (GTX 1050 Ti, 4 GB VRAM)
 
