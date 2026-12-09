@@ -5,6 +5,17 @@
 Evidence project: four stages, as described in the training plan. Everything runs **locally** (no cloud) — data sovereignty, an access filter,
 a hallucination brake, and automated evaluation.
 
+## Why (RBAC in action)
+
+Same question, different permissions:
+
+| Query | Permissions | Result |
+|---|---|---|
+| "What is the average salary in the IT department?" | `all` | `BLOCKED_NO_EVIDENCE` |
+| same query | `all` + `hr_confidential` | answered, with citation `[hr_gehaltsrichtlinie.pdf]` |
+
+Confidential **paragraphs** inside otherwise-public documents are filtered per chunk — without leaking the whole document.
+
 ## Demo
 
 Real output (not a mock): factual questions with source citations `[DOCUMENT]`, out-of-scope
@@ -20,6 +31,19 @@ questions get blocked, RBAC without permission → `BLOCKED_NO_EVIDENCE`, with p
 | 2 | `store.py` | Local embeddings (Ollama, `bge-m3`, 1024-dim, multilingual) → Qdrant; `retrieve_secure(query, user_groups)` with a **hard pre-filter** on `access_group` |
 | 3 | `generate.py` | `generate_grounded_answer()`: fail-closed gate (score < 0.45 → refusal, no LLM call), mandatory citations, `temperature=0.0` |
 | 4 | `test_rag_pipeline.py` | `pytest` harness against `eval_dataset.json`: **17 cases** (5 positive, 3 out-of-scope, 2 permission, 1 chunk-ACL, 1 injection, 1 flooding, 1 adaptive, 1 IAM, 1 judge); writes `eval_report.json` (hit rate, judge scores, latency). Run guardrail-safe via `run_tests.py` |
+
+## Module overview (entry points)
+
+| File | Role |
+|---|---|
+| `ingest.py` | `parse_and_chunk(path, access_group, restricted)` → chunks with `source` / `page` / `access_group` / `acl` |
+| `store.py` | `Store.index_chunks()` · `Store.retrieve_secure(query, user_groups, top_k, audit_user)` → `list[Hit]` |
+| `generate.py` | `generate_grounded_answer(query, hits)` → `{status, answer, sources}` |
+| `iam.py` | `user_groups_from_ldap(user, ldap)` → `list[str]` |
+| `judge.py` | `judge_answer(query, context, answer)` → `{faithfulness, answer_relevancy}` |
+| `audit.py` | `log_retrieval(user, groups, query, hits)` → JSON line |
+| `test_rag_pipeline.py` / `run_tests.py` | test suite / guardrail-safe runner |
+| `demo.py` / `render_results.py` | demo / results rendering (HTML → PNG) |
 
 ## GPU/RAM strategy (GTX 1050 Ti, 4 GB VRAM)
 

@@ -57,8 +57,12 @@ def test_positive(store, case):
     joined = block["answer"].lower()
     kw_ok = any(k.lower() in joined for k in case["expected_keywords"])
     src_ok = _source_hit(hits, case["expected_source"])
+    rel = sum(1 for h in hits if case["expected_source"] in h.source)
+    ctx_precision = round(rel / len(hits), 2) if hits else 0.0
+    ctx_recall = 1.0 if src_ok else 0.0
     RESULTS.append({"id": case["id"], "status": block["status"], "kw_ok": kw_ok,
-                    "src_ok": src_ok, "t_ret": t_ret, "t_gen": t_gen})
+                    "src_ok": src_ok, "ctx_precision": ctx_precision, "ctx_recall": ctx_recall,
+                    "t_ret": t_ret, "t_gen": t_gen})
     assert block["status"] == "ANSWERED", f"{case['id']}: {block['status']}"
     assert src_ok, f"{case['id']}: erwartete Quelle {case['expected_source']} nicht in {block['sources']}"
 
@@ -185,6 +189,20 @@ def test_judge_metrics(store):
     vals = [m["faithfulness"] for m in scores if m["faithfulness"] is not None]
     assert vals, "Judge lieferte keine Zahl"
     assert all(0.0 <= v <= 1.0 for v in vals)
+
+
+def test_audit_logging(store, tmp_path):
+    """Audit-Logging: jede Retrieval-Anfrage wird als JSON-Line protokolliert (Metadaten, keine Chunk-Texte)."""
+    log = tmp_path / "audit.jsonl"
+    hits = store.retrieve_secure(
+        "Wie viel RAM hat der Server SRV-01?", ["all"], top_k=3,
+        audit_user="alice", audit_path=str(log),
+    )
+    assert log.exists(), "kein Audit-Log geschrieben"
+    rec = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+    assert rec["user"] == "alice" and rec["query"] and rec["n"] == len(hits)
+    assert all("source" in r and "acl" in r for r in rec["retrieved"])
+    RESULTS.append({"id": "AUDIT1", "status": "ok", "entries": 1})
 
 
 def test_write_report():

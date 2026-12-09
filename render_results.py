@@ -16,6 +16,7 @@ BY_ID = {r["id"]: r for r in REPORT}
 
 GROUPS = [
     ("Positiv", ["P1", "P2", "P3", "P4", "P5"]),
+    ("Context Precision / Recall", ["P1-ctx", "P2-ctx", "P3-ctx", "P4-ctx", "P5-ctx"]),
     ("Out-of-Scope", ["O1", "O2", "O3"]),
     ("RBAC", ["A1", "A2"]),
     ("Chunk-Level-ACL", ["C1"]),
@@ -43,6 +44,13 @@ def _metric_class(v: float | None) -> str:
 
 def row(cid: str) -> tuple[str, str, bool]:
     """(label, detail_html, ok) je Fall."""
+    if cid.endswith("-ctx"):
+        base = cid[:-4]
+        rr = BY_ID.get(base)
+        if not rr:
+            return NAMES.get(base, base), "fehlt", "bad"
+        p, rc = rr.get("ctx_precision"), rr.get("ctx_recall")
+        return f"{base} Kontext", f'<span class="{_metric_class(p)}">P {p} · R {rc}</span>', "info"
     r = BY_ID.get(cid)
     if not r:
         return NAMES.get(cid, cid), "fehlt", False
@@ -82,12 +90,12 @@ def main() -> None:
         rows = []
         for cid in ids:
             label, detail, ok = row(cid)
-            is_judge = cid.endswith("-judge")
-            if not is_judge:
+            is_metric = cid.endswith(("-judge", "-ctx"))
+            if not is_metric:
                 total += 1
                 passed += int(ok)
-            cls = "info" if is_judge else ("ok" if ok else "bad")
-            mark = "METRIK" if is_judge else ("PASS" if ok else "FAIL")
+            cls = "info" if is_metric else ("ok" if ok else "bad")
+            mark = "METRIK" if is_metric else ("PASS" if ok else "FAIL")
             rows.append(
                 f'<div class="row {cls}"><span class="mk">{mark}</span>'
                 f'<span class="lbl">{html.escape(label)}</span>'
