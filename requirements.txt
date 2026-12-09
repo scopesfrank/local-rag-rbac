@@ -1,0 +1,5 @@
+pymupdf4llm
+langchain-text-splitters
+qdrant-client
+ollama
+pytest

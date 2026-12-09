@@ -1,0 +1,9 @@
+[
+  {"path": "docs/netzwerk_technik.pdf", "access_group": "all"},
+  {"path": "docs/it_sicherheitsrichtlinie.md", "access_group": "all"},
+  {"path": "docs/backup_konzept.pdf", "access_group": "all"},
+  {"path": "docs/betriebshandbuch.pdf", "access_group": "all"},
+  {"path": "docs/hr_gehaltsrichtlinie.pdf", "access_group": "hr_confidential"},
+  {"path": "docs/compliance_notiz.md", "access_group": "management"},
+  {"path": "docs/poisoned_note.md", "access_group": "all"}
+]

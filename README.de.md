@@ -1,0 +1,92 @@
+🌐 [English](README.md) · [Deutsch](README.de.md)
+
+# local-rag-rbac — Lokales RAG mit RBAC, Fail-Closed-Gate & Evidenz
+
+Evidenzprojekt: vier Stufen, wie im Trainingsplan beschrieben. Alles läuft **lokal** (keine Cloud) — Datenhoheit, Rechtefilter,
+Halluzinations-Bremse, automatisierte Evaluation.
+
+## Demo
+
+Echte Ausgabe (kein Mock): Faktenfragen mit Quellenzitat `[DOKUMENT]`, Out-of-Scope wird
+geblockt, RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
+
+![Demo: RBAC-Pre-Filter, Fail-Closed-Gate und Quellenpflicht](docs/demo.png)
+
+## Architektur (4 Stufen)
+
+| Stufe | Datei | Inhalt |
+|---|---|---|
+| 1 | `ingest.py` | Parsing mit **pymupdf4llm** (Millisekunden, ~0 MB VRAM, Tabellen als Markdown) + Chunking (1000 Zeichen / 150 Overlap) mit `source` / `page` / `access_group` |
+| 2 | `store.py` | Lokale Embeddings (Ollama, `bge-m3`, 1024-dim, mehrsprachig) → Qdrant; `retrieve_secure(query, user_groups)` mit **harten Pre-Filter** auf `access_group` |
+| 3 | `generate.py` | `generate_grounded_answer()`: Fail-Closed-Gate (Score < 0.45 → Absage, kein LLM-Call), Zitat-Pflicht, `temperature=0.0` |
+| 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: 5 Positiv-, 3 Out-of-Scope-, 2 Rechte-, 1 Injection- und 1 Flooding-Test; schreibt `eval_report.json` (Trefferquote + Latenz) |
+
+## GPU-/RAM-Strategie (GTX 1050 Ti, 4 GB VRAM)
+
+Zwei Modelle dürfen sich den VRAM nicht streitig machen (Model-Swapping-Falle). Daher:
+
+- **Embedding** (`bge-m3`, 1024-dim, mehrsprachig) läuft per `options={"num_gpu": 0}` **auf CPU/System-RAM** → GPU bleibt frei.
+- **LLM** (`qwen2.5:3b`, ~1,9 GB Q4) läuft **exklusiv in den 4 GB VRAM**, `num_ctx=3072`, `num_predict=400`.
+- Retrieval `top_k=3` (3 Chunks ≈ 450 Tokens Kontext).
+- Kontrolle während einer Anfrage: `ollama ps` → Spalte `PROCESSOR` sollte `100% GPU` zeigen.
+
+## Setup
+
+```bash
+# 1) venv (Python 3.12)
+python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
+
+# 2) Modelle (Ollama)
+ollama pull bge-m3
+ollama pull qwen2.5:3b
+
+# 3) Lauf
+.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s
+```
+
+## Dokumente (Beispiel-Datensatz)
+
+`docs/manifest.json` ordnet jedem Dokument eine Zugriffsgruppe zu:
+
+- `docs/netzwerk_technik.pdf` — `all` (PDF mit Tabellen: Serverinventar, Netzsegmente)
+- `docs/it_sicherheitsrichtlinie.md` — `all`
+- `docs/backup_konzept.pdf` — `all`
+- `docs/hr_gehaltsrichtlinie.pdf` — `hr_confidential`
+- `docs/compliance_notiz.md` — `management`
+- `docs/poisoned_note.md` — `all` (bewusst vergiftetes Fixture fuer den Injection-Test; Domain fiktiv: „Acme Corp.")
+
+## Beweisziele (Stufe-4-Selbstcheck)
+
+- `bge-m3` ist ein **bi-encoder** Embedding-Modell (Vektor-Distanz), kein decoder-only LLM.
+- Rechtefilter sitzt im **Qdrant-Query** (Pre-Filter), nicht nachgelagert in Python → garantiert Top-k gültige Treffer.
+- `num_ctx` bei Ollama explizit setzen, sonst werden ältere Chunks stillschweigend abgeschnitten.
+
+## Security & Bedrohungsmodell
+
+- **Rechtefilter mit bewusster Grenze:** die `access_group` hängt heute am **Dokument**. Ein überwiegend öffentliches Dokument kann aber einen vertraulichen Absatz enthalten → **Chunk-Level-ACL** ist der nächste Schritt (Rechte pro Chunk statt pro Datei).
+- **Indirekte Prompt-Injection:** `docs/poisoned_note.md` ist ein bewusst vergiftetes Fixture; Testfall **I1** prüft, dass Text im Dokument nur **Daten** ist und eingebettete Anweisungen/Canaries nicht befolgt werden (der System-Prompt stellt das explizit klar).
+- **Retrieval-Flooding:** Testfall **F1** flutet den Index mit 30 semantisch ähnlichen, falschen Chunks; `retrieve_secure` zieht einen großen Pool und verwirft Near-Duplicates (Jaccard), so dass die echte Quelle in den Top-3 bleibt.
+
+## Warum kein größeres Modell?
+
+`qwen2.5:3b` passt bewusst in die **4 GB VRAM** der GTX 1050 Ti. Größer = besseres Reasoning/Zitat-Treue, aber mehr VRAM- und Latenz-Bedarf. Das Embedding-Modell (`bge-m3`) läuft deshalb auf der CPU (`num_gpu:0`), damit sich beide Modelle den VRAM nicht streitig machen. Bei mehr VRAM skaliert das rein konfigurativ (größeres Qwen, weiterhin bge-m3).
+
+## Ergebnisse (Messung, GTX 1050 Ti 4 GB, bge-m3 CPU / qwen2.5:3b GPU)
+
+- `pytest`: **13/13 grün** (~7:00 inkl. Index- und Flooding-Index-Aufbau).
+- Index: 7 Dokumente (inkl. vergiftetem Fixture) → ~14 Chunks (bge-m3, CPU via `num_gpu:0`).
+- **Prompt-Injection (I1)**: vergiftetes Dokument → Modell zitiert die Quelle, befolgt die eingebettete Anweisung **nicht** (kein Canary-Leak).
+- **Retrieval-Flooding (F1)**: 30 ähnliche Falsch-Chunks → echte Quelle bleibt in Top-3 (Pool-Retrieval + Near-Duplicate-Dedup).
+- Retrieval: ~1,0-1,4 s/Query; Generierung: ~1,4-2,8 s/Antwort.
+- **RBAC**: `user=all` → 0 vertrauliche Treffer, Gate blockt (Top-Score 0,43 < 0,45); `+hr_confidential` → 0,73 → beantwortet.
+- **Out-of-Scope**: 3/3 blockiert (`BLOCKED_NO_EVIDENCE`).
+- Retrieval-Trefferquote 5/5 (richtige Quelle), Antwort-Stichworttreue 4/5 (3B-Modell; P4 schwankt bei exaktem Stichwort, Quelle aber korrekt).
+
+Reproduzierbar: `.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s` schreibt `eval_report.json`.
+
+## Bekannte Grenzen & nächste Schritte
+
+- **Chunk-Level-ACL:** Zugriff liegt heute auf **Dokument**-Ebene. Ein überwiegend öffentliches Dokument kann einen vertraulichen Absatz enthalten → nächster Schritt: Rechte **pro Chunk** (ACL als Chunk-Metadatum + Filter auf Chunk-Ebene).
+- **Größere Modelle:** `qwen2.5:3b` ist dem 4-GB-VRAM geschuldet. Mit mehr VRAM besseres Reasoning/Zitat-Treue per reinem Konfigurationswechsel (größeres Qwen, weiterhin `bge-m3`).
+- **Multi-Tenant-IAM-Anbindung:** `user_groups` kommen heute aus dem Aufruf. Produktiv: Anbindung an echtes IAM/SSO (Rollen → `access_group`), Mandanten-Trennung und Audit-Logging der Zugriffe.
+- **Angriffs-Härtung (Injection/Flooding):** die Mitigationen sind Basis-Niveau (Prompt-Härtung, Near-Duplicate-Dedup); weiterführend: Input-Sanitizing, Anomalie-Erkennung und Evaluierung gegen adaptive Angriffe.

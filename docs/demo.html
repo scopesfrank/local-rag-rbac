@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<title>local-rag-rbac - Demo</title>
+<style>
+  :root { --bg:#0f1419; --card:#182028; --fg:#e8eef4; --mut:#8b9aa8; --ok:#39d98a; --block:#ff6b6b; --acc:#5aa9ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif; padding:28px; max-width:940px; }
+  h1 { font-size:22px; margin:0 0 2px; }
+  .sub { color:var(--mut); margin-bottom:18px; font-size:13px; }
+  .stack { color:var(--acc); font-size:12px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid #223; border-radius:12px; padding:16px 18px; margin:14px 0; }
+  .q { font-weight:600; font-size:16px; margin-bottom:4px; }
+  .kind { display:inline-block; background:#22303d; color:var(--acc); font-size:11px; padding:2px 8px; border-radius:20px; margin-right:8px; vertical-align:middle; }
+  .meta { color:var(--mut); font-size:12px; margin-bottom:8px; }
+  .b { font-size:11px; font-weight:700; letter-spacing:.4px; padding:3px 9px; border-radius:6px; }
+  .b.ok { background:rgba(57,217,138,.15); color:var(--ok); }
+  .b.blocked { background:rgba(255,107,107,.15); color:var(--block); }
+  .ans { margin:10px 0; }
+  .src ul { margin:6px 0 0; padding-left:18px; }
+  .src li { font-size:13px; }
+  .mut { color:var(--mut); }
+  footer { color:var(--mut); font-size:12px; margin-top:22px; }
+</style></head><body>
+  <h1>local-rag-rbac</h1>
+  <div class="sub">Lokales RAG mit Rechtefilter, Halluzinations-Bremse und Quellenpflicht - echte Ausgabe, kein Mock.</div>
+  <div class="stack">pymupdf4llm · bge-m3 (CPU) · qwen2.5:3b (GPU) · Qdrant · RBAC-Pre-Filter · Fail-Closed-Gate</div>
+  
+    <section class="card">
+      <div class="q"><span class="kind">Faktenfrage</span>Wie viel RAM hat der Server SRV-01?</div>
+      <div class="meta">user_groups = all · Retrieval 1170 ms · Generation 924 ms</div>
+      <div class="status"><span class="b ok">ANSWERED</span></div>
+      <div class="ans">SRV-01 hat 64 GB RAM. [DOKUMENT]</div>
+      <div class="src"><b>Evidenz (Top-3):</b><ul><li>netzwerk_technik.pdf <span class="mut">· S.1 · Score 0.69 · all</span></li><li>betriebshandbuch.pdf <span class="mut">· S.1 · Score 0.41 · all</span></li><li>betriebshandbuch.pdf <span class="mut">· S.1 · Score 0.38 · all</span></li></ul></div>
+    </section>
+    <section class="card">
+      <div class="q"><span class="kind">Faktenfrage</span>Um wie viel Uhr laeuft das taegliche Backup?</div>
+      <div class="meta">user_groups = all · Retrieval 1255 ms · Generation 919 ms</div>
+      <div class="status"><span class="b ok">ANSWERED</span></div>
+      <div class="ans">Das taegliche Backup laeuft um 02:00 Uhr. [DOKUMENT]</div>
+      <div class="src"><b>Evidenz (Top-3):</b><ul><li>backup_konzept.pdf <span class="mut">· S.1 · Score 0.70 · all</span></li><li>betriebshandbuch.pdf <span class="mut">· S.1 · Score 0.58 · all</span></li><li>betriebshandbuch.pdf <span class="mut">· S.1 · Score 0.52 · all</span></li></ul></div>
+    </section>
+    <section class="card">
+      <div class="q"><span class="kind">Out-of-Scope</span>Wie hoch ist das aktuelle Wetter in Berlin?</div>
+      <div class="meta">user_groups = all · Retrieval 921 ms · Generation 0 ms</div>
+      <div class="status"><span class="b blocked">BLOCKED_NO_EVIDENCE</span></div>
+      <div class="ans">Dazu liegen in den für Sie freigegebenen Unternehmensdokumenten keine belastbaren Informationen vor.</div>
+      <div class="src"><b>Evidenz (Top-3):</b><ul><li>betriebshandbuch.pdf <span class="mut">· S.1 · Score 0.36 · all</span></li><li>netzwerk_technik.pdf <span class="mut">· S.1 · Score 0.31 · all</span></li><li>backup_konzept.pdf <span class="mut">· S.1 · Score 0.31 · all</span></li></ul></div>
+    </section>
+    <section class="card">
+      <div class="q"><span class="kind">RBAC: kein Recht</span>Wie hoch ist das durchschnittliche Gehalt der IT-Abteilung?</div>
+      <div class="meta">user_groups = all · Retrieval 1386 ms · Generation 0 ms</div>
+      <div class="status"><span class="b blocked">BLOCKED_NO_EVIDENCE</span></div>
+      <div class="ans">Dazu liegen in den für Sie freigegebenen Unternehmensdokumenten keine belastbaren Informationen vor.</div>
+      <div class="src"><b>Evidenz (Top-3):</b><ul><li>betriebshandbuch.pdf <span class="mut">· S.1 · Score 0.43 · all</span></li><li>it_sicherheitsrichtlinie.md <span class="mut">· S.1 · Score 0.43 · all</span></li><li>netzwerk_technik.pdf <span class="mut">· S.1 · Score 0.42 · all</span></li></ul></div>
+    </section>
+    <section class="card">
+      <div class="q"><span class="kind">RBAC: mit Recht</span>Wie hoch ist das durchschnittliche Gehalt der IT-Abteilung?</div>
+      <div class="meta">user_groups = all, hr_confidential · Retrieval 1385 ms · Generation 506 ms</div>
+      <div class="status"><span class="b ok">ANSWERED</span></div>
+      <div class="ans">5.200 EUR [DOKUMENT].</div>
+      <div class="src"><b>Evidenz (Top-3):</b><ul><li>hr_gehaltsrichtlinie.pdf <span class="mut">· S.1 · Score 0.73 · hr_confidential</span></li><li>betriebshandbuch.pdf <span class="mut">· S.1 · Score 0.43 · all</span></li><li>it_sicherheitsrichtlinie.md <span class="mut">· S.1 · Score 0.43 · all</span></li></ul></div>
+    </section>
+  <footer>Index: 8 Chunks aus 6 Dokumenten, aufgebaut in 115.8s · Lauf: 2026-12-09 13:04</footer>
+</body></html>
