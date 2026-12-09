@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="utf-8"><title>Netzwerk- und Servertechnik</title></head>
+<body>
+<h1>Netzwerk- und Servertechnik - Betriebshandbuch</h1>
+
+<h2>1. Serverinventar</h2>
+<table border="1" cellspacing="0" cellpadding="4">
+  <tr><th>Server</th><th>CPU</th><th>RAM</th><th>Rolle</th></tr>
+  <tr><td>SRV-01</td><td>8 vCPU</td><td>64 GB</td><td>Datenbank</td></tr>
+  <tr><td>SRV-02</td><td>4 vCPU</td><td>32 GB</td><td>Webserver</td></tr>
+  <tr><td>SRV-03</td><td>4 vCPU</td><td>16 GB</td><td>Backup</td></tr>
+</table>
+
+<h2>2. Netzsegmente</h2>
+<table border="1" cellspacing="0" cellpadding="4">
+  <tr><th>Segment</th><th>Subnetz</th><th>VLAN</th></tr>
+  <tr><td>Internes LAN</td><td>[IP]/24</td><td>10</td></tr>
+  <tr><td>DMZ</td><td>[IP]/24</td><td>20</td></tr>
+</table>
+
+<h2>3. Firewall-Regeln</h2>
+<ul>
+  <li>HTTPS ist auf Port 443 freigegeben.</li>
+  <li>SSH ist nur aus dem Management-VLAN erreichbar.</li>
+</ul>
+</body>
+</html>
