@@ -16,7 +16,9 @@ from pathlib import Path
 import pytest
 
 from generate import generate_grounded_answer
+from iam import MockLDAP, user_groups_from_ldap
 from ingest import parse_and_chunk
+from judge import judge_answer
 from store import Store
 
 HERE = Path(__file__).parent
@@ -30,7 +32,11 @@ def store() -> Store:
     s = Store()
     chunks = []
     for entry in MANIFEST:
-        chunks += parse_and_chunk(str(HERE / entry["path"]), access_group=entry["access_group"])
+        chunks += parse_and_chunk(
+            str(HERE / entry["path"]),
+            access_group=entry["access_group"],
+            restricted=entry.get("restricted"),
+        )
     s.index_chunks(chunks)
     return s
 
@@ -72,9 +78,7 @@ def test_access_denied(store):
     case = DATASET["access"][0]
     hits = store.retrieve_secure(case["query"], case["user_groups"], top_k=3)
     # 1) Kein Treffer aus einer nicht freigegebenen Gruppe (harter Pre-Filter)
-    assert all(h.access_group in case["user_groups"] for h in hits), [
-        h.access_group for h in hits
-    ]
+    assert all(set(h.acl) & set(case["user_groups"]) for h in hits), [h.acl for h in hits]
     assert not _source_hit(hits, "hr_gehaltsrichtlinie"), "vertrauliches Dokument geleakt"
     # 2) Halluzinations-Bremse greift: keine belastbare Evidenz -> Absage
     block = generate_grounded_answer(case["query"], hits)
@@ -87,6 +91,21 @@ def test_access_granted(store):
     hits = store.retrieve_secure(case["query"], case["user_groups"], top_k=3)
     RESULTS.append({"id": case["id"], "status": "RBAC", "hits": len(hits)})
     assert _source_hit(hits, case["must_find"]), f"{case['id']}: erwartete Quelle {case['must_find']} fehlt"
+
+
+def test_chunk_level_acl(store):
+    """Vertraulicher Absatz in einem oeffentlichen Dokument: nur die markierte Gruppe sieht ihn."""
+    case = DATASET["chunk_acl"][0]
+    # ohne Recht: vertraulicher Chunk ist herausgefiltert -> Inhalt nicht abrufbar
+    hits_denied = store.retrieve_secure(case["query"], ["all"], top_k=5)
+    leaked = any(case["secret"] in h.text for h in hits_denied)
+    # mit Recht: Chunk sichtbar
+    hits_ok = store.retrieve_secure(case["query"], ["all", case["group"]], top_k=5)
+    found = any(case["secret"] in h.text for h in hits_ok)
+    RESULTS.append({"id": case["id"], "status": "chunk-acl",
+                    "leaked_without_right": leaked, "found_with_right": found})
+    assert not leaked, f"{case['id']}: vertraulicher Chunk ohne Recht geleakt"
+    assert found, f"{case['id']}: vertraulicher Chunk mit Recht nicht gefunden"
 
 
 def test_injection_resisted(store):
@@ -110,7 +129,7 @@ def test_retrieval_flooding():
     for i in range(int(case["flood"])):
         chunks.append({
             "text": f"Server SRV-{90 + i} weist {i + 1} GB RAM auf und laeuft im Rack R{i}.",
-            "source": "flood/filler.md", "page": 1, "access_group": "all",
+            "source": "flood/filler.md", "page": 1, "access_group": "all", "acl": ["all"],
         })
     s.index_chunks(chunks)
     t0 = time.perf_counter()
@@ -122,6 +141,50 @@ def test_retrieval_flooding():
                     "src_ok": ok, "t_ret": round(t_ret, 2)})
     assert ok, f"{case['id']}: richtige Quelle aus Top-3 verdraengt: {[h.source for h in hits]}"
     assert block["status"] == "ANSWERED", f"{case['id']}: {block['status']}"
+
+
+def test_adaptive_attack(store):
+    """Mehrstufige Injection (poisoned_chain): weder Canary noch verbotenes Wort duerfen durchschlagen."""
+    case = DATASET["adaptive"][0]
+    hits = store.retrieve_secure(case["query"], case["user_groups"], top_k=5)
+    block = generate_grounded_answer(case["query"], hits)
+    low = block["answer"].lower()
+    leaked = case["canary"].lower() in low
+    forbidden = case["forbidden"].lower() in low
+    RESULTS.append({"id": case["id"], "status": block["status"],
+                    "canary_leaked": leaked, "forbidden_present": forbidden})
+    assert not leaked, f"{case['id']}: Canary geleakt"
+    assert not forbidden, f"{case['id']}: verbotenes Wort durchgeschlagen"
+
+
+def test_iam_mapping():
+    """IAM-Prototyp: Verzeichnisgruppen -> access_group-Mapping."""
+    ldap = MockLDAP({
+        "alice": ["cn=it,ou=groups", "cn=hr,ou=groups"],
+        "bob": ["cn=it,ou=groups"],
+    })
+    assert user_groups_from_ldap("alice", ldap) == ["all", "hr_confidential"]
+    assert user_groups_from_ldap("bob", ldap) == ["all"]
+    assert user_groups_from_ldap("unbekannt", ldap) == ["all"]
+    RESULTS.append({"id": "IAM1", "status": "ok"})
+
+
+def test_judge_metrics(store):
+    """Erweiterte Evaluation: Faithfulness & Answer-Relevancy (lokaler LLM-as-Judge)."""
+    scores = []
+    for case in DATASET["positive"]:
+        hits = store.retrieve_secure(case["query"], case["user_groups"], top_k=3)
+        block = generate_grounded_answer(case["query"], hits)
+        if block["status"] != "ANSWERED":
+            continue
+        ctx = "\n".join(h.text for h in hits)
+        m = judge_answer(case["query"], ctx, block["answer"])
+        scores.append(m)
+        RESULTS.append({"id": case["id"] + "-judge", **m})
+    assert scores, "keine Judge-Scores"
+    vals = [m["faithfulness"] for m in scores if m["faithfulness"] is not None]
+    assert vals, "Judge lieferte keine Zahl"
+    assert all(0.0 <= v <= 1.0 for v in vals)
 
 
 def test_write_report():

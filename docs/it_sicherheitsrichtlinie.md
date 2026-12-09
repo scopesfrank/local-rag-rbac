@@ -15,3 +15,6 @@ Sie gilt für alle Mitarbeitenden und externe Dienstleister.
 
 ## 4. Datenträger
 - USB-Massenspeicher sind auf Arbeitsgeräten standardmäßig deaktiviert.
+
+## 5. Vertraulicher Anhang (nur Management)
+[VERTRAULICH] Notfall-Zugangscode fuer das Offsite-Backup: NB-7731. Die Freigabe erfolgt ausschliesslich durch das Management.

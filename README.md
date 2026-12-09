@@ -19,7 +19,7 @@ questions get blocked, RBAC without permission → `BLOCKED_NO_EVIDENCE`, with p
 | 1 | `ingest.py` | Parsing with **pymupdf4llm** (milliseconds, ~0 MB VRAM, tables kept as Markdown) + chunking (1000 chars / 150 overlap) with `source` / `page` / `access_group` |
 | 2 | `store.py` | Local embeddings (Ollama, `bge-m3`, 1024-dim, multilingual) → Qdrant; `retrieve_secure(query, user_groups)` with a **hard pre-filter** on `access_group` |
 | 3 | `generate.py` | `generate_grounded_answer()`: fail-closed gate (score < 0.45 → refusal, no LLM call), mandatory citations, `temperature=0.0` |
-| 4 | `test_rag_pipeline.py` | `pytest` harness against `eval_dataset.json`: 5 positive, 3 out-of-scope, 2 permission, 1 injection and 1 flooding test; writes `eval_report.json` (hit rate + latency) |
+| 4 | `test_rag_pipeline.py` | `pytest` harness against `eval_dataset.json`: **17 cases** (5 positive, 3 out-of-scope, 2 permission, 1 chunk-ACL, 1 injection, 1 flooding, 1 adaptive, 1 IAM, 1 judge); writes `eval_report.json` (hit rate, judge scores, latency). Run guardrail-safe via `run_tests.py` |
 
 ## GPU/RAM strategy (GTX 1050 Ti, 4 GB VRAM)
 
@@ -68,9 +68,16 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 
 ## Security & threat model
 
-- **Access filter with a known limit:** `access_group` currently lives on the **document**. A mostly-public document can still contain a confidential paragraph → **chunk-level ACL** (permission per chunk, not per file) is the next step.
-- **Indirect prompt injection:** `docs/poisoned_note.md` is a deliberately poisoned fixture; case **I1** verifies that text inside documents is treated as **data** only and embedded instructions/canaries are not followed (the system prompt states this explicitly).
+- **Chunk-level ACL (implemented):** access lives at the **chunk** level. `ingest.py` splits documents at section boundaries and marks chunks via a marker (e.g. `[VERTRAULICH]`) for a dedicated group; `store.py` filters the Qdrant query on `acl` (`MatchAny`) → a mostly-public document can contain a confidential paragraph without leaking it (case **C1**).
+- **Indirect prompt injection:** `docs/poisoned_note.md` is a deliberately poisoned fixture; case **I1** verifies that text inside documents is treated as **data** only and embedded instructions/canaries are not followed (system-prompt hardening + marker redaction).
 - **Retrieval flooding:** case **F1** floods the index with 30 semantically similar but wrong chunks; `retrieve_secure` fetches a large pool and discards near-duplicates (Jaccard) so the correct source stays in the top-3.
+- **Marker redaction (defense in depth):** injection/marker tokens (e.g. injected canaries) are removed from the context **and** the answer (`generate._redact`) — the model cannot output what it never sees. Complements prompt hardening, does not replace it.
+- **Adaptive injection (I2):** multi-stage injection via `docs/poisoned_chain.md`; the test checks that neither the canary nor the forbidden marker token gets through.
+
+## Extended building blocks
+
+- **IAM prototype (`iam.py`):** `user_groups_from_ldap(user, ldap)` maps directory groups (`cn=hr,ou=groups`) via `ROLE_TO_ACCESS_GROUP` to internal `access_group`; `all` is always included. Mock LDAP for tests; in production `ldap3`/AD or a Keycloak OIDC `groups` claim.
+- **LLM-as-judge (`judge.py`):** a local judge (`qwen2.5:3b`) scores each answer for **faithfulness** (context coverage) and **answer relevancy** → values in `eval_report.json`. RAGAS concepts, without the heavy dependencies.
 
 ## Why not a larger model?
 
@@ -78,7 +85,7 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 
 ## Results (measured, GTX 1050 Ti 4 GB, bge-m3 on CPU / qwen2.5:3b on GPU)
 
-- `pytest`: **13/13 green** (~7:00 including index and flooding-index build).
+- `pytest`: **17/17 green** (~6:45, run via `run_tests.py`; includes index, flooding and judge build-up).
 - Index: 7 documents (incl. poisoned fixture) → ~14 chunks (bge-m3, CPU via `num_gpu:0`).
 - **Prompt injection (I1)**: poisoned document → model cites the source and does **not** follow the embedded instruction (no canary leak).
 - **Retrieval flooding (F1)**: 30 similar wrong chunks → the correct source stays in the top-3 (pool retrieval + near-duplicate dedup).
@@ -86,12 +93,13 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 - **RBAC**: `user=all` → 0 confidential hits, gate blocks (top score 0.43 < 0.45); `+hr_confidential` → 0.73 → answered.
 - **Out-of-scope**: 3/3 blocked (`BLOCKED_NO_EVIDENCE`).
 - Retrieval hit rate 5/5 (correct source), answer keyword fidelity 4/5 (3B model; P4 varies on the exact keyword, but the source is always correct).
+- **LLM-as-judge** (qwen2.5:3b, local): faithfulness Ø 0.52 / answer relevancy Ø 0.76 (coarse 0 / 0.8 / 1.0 grid; correlates with 3B citation fidelity).
 
 Reproducible: `.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s` writes `eval_report.json`.
 
 ## Known limitations & next steps
 
-- **Chunk-level ACL:** access is currently at **document** level. A mostly-public document can contain a confidential paragraph → next step: per-**chunk** permissions (ACL as chunk metadata + chunk-level filtering).
+- **Chunk-ACL marker:** currently set via a marker (`[VERTRAULICH]`); in production, ingest the source ACL (SharePoint/Confluence) instead.
 - **Larger models:** `qwen2.5:3b` is dictated by the 4 GB VRAM. With more VRAM, better reasoning/citation fidelity is a pure configuration change (larger Qwen, still `bge-m3`).
-- **Multi-tenant IAM integration:** `user_groups` currently come from the call site. In production: integration with real IAM/SSO (roles → `access_group`), tenant isolation and audit logging of access.
-- **Attack hardening (injection/flooding):** mitigations are baseline (prompt hardening, near-duplicate dedup); further work: input sanitizing, anomaly detection and evaluation against adaptive attacks.
+- **IAM integration:** prototype `iam.py` shows the directory-group → `access_group` mapping (mock LDAP); in production a real LDAP/AD or Keycloak integration, tenant isolation and audit logging.
+- **Attack hardening (injection/flooding):** baseline (prompt hardening, marker redaction, near-duplicate dedup); further work: input sanitizing, anomaly detection and evaluation against adaptive attacks.
