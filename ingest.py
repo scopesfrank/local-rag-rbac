@@ -8,6 +8,7 @@ Jeder Chunk traegt source / page / access_group.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,9 @@ SPLITTER = RecursiveCharacterTextSplitter(
 )
 
 _MD_SUFFIXES = {".md", ".markdown", ".txt"}
+# Trennt Markdown an Abschnittsueberschriften (## ), damit Chunk-ACL granular bleibt:
+# ein vertraulicher Absatz in einem sonst oeffentlichen Dokument wird isoliert.
+_SECTION_RE = re.compile(r"(?=^## )", re.MULTILINE)
 
 
 def _pages(file_path: str) -> list[tuple[int, str]]:
@@ -41,21 +45,37 @@ def _pages(file_path: str) -> list[tuple[int, str]]:
     return pages
 
 
-def parse_and_chunk(file_path: str, access_group: str = "all") -> list[dict[str, Any]]:
-    """Laedt ein Dokument, zerlegt es in Chunks, versieht jeden Chunk mit Metadaten."""
+def parse_and_chunk(
+    file_path: str,
+    access_group: str = "all",
+    restricted: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Laedt ein Dokument, zerlegt es in Chunks und vergibt Metadaten inkl. Chunk-ACL.
+
+    ``restricted`` = {"group": "<gruppe>", "markers": ["[VERTRAULICH]", ...]}:
+    enthaelt ein Chunk einen der Marker, wird seine erlaubte Gruppe auf
+    ``restricted["group"]`` gesetzt, sonst auf ``access_group``. Ergebnis ist ``acl``
+    (Liste erlaubter Gruppen) neben dem Dokument-Level ``access_group``.
+    """
+    markers = (restricted or {}).get("markers", [])
+    restricted_group = (restricted or {}).get("group", access_group)
     chunks: list[dict[str, Any]] = []
     for page_no, md in _pages(file_path):
         if not md or not md.strip():
             continue
-        for text in SPLITTER.split_text(md):
-            chunks.append(
-                {
-                    "text": text,
-                    "source": file_path,
-                    "page": page_no,
-                    "access_group": access_group,
-                }
-            )
+        # Erst nach Abschnitten trennen, dann feiner chunkern -> granulare Chunk-ACL.
+        for section in filter(None, _SECTION_RE.split(md)):
+            for text in SPLITTER.split_text(section):
+                acl = [restricted_group] if any(m in text for m in markers) else [access_group]
+                chunks.append(
+                    {
+                        "text": text,
+                        "source": file_path,
+                        "page": page_no,
+                        "access_group": access_group,
+                        "acl": acl,
+                    }
+                )
     return chunks
 
 

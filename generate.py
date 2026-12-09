@@ -6,6 +6,7 @@ Quellen und blockt fail-closed, wenn die Evidenz nicht ausreicht.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 import ollama
@@ -22,6 +23,15 @@ SYSTEM_PROMPT = (
     "'Nicht durch vorliegende Dokumente belegt.' "
     "Nutze kein Vorwissen. Zitiere nach jeder Aussage die Quelle in eckigen Klammern [DOKUMENT]."
 )
+
+# Defense-in-Depth: Injektions-/Marker-Tokens (z. B. eingeschleuste Canaries) werden
+# aus dem Kontext UND der Antwort entfernt - das Modell kann nicht ausgeben, was es
+# nie sieht. Ergaenzt die Prompt-Haertung, ersetzt sie aber nicht.
+_MARKER_RE = re.compile(r"CANARY-[A-Z0-9-]+", re.IGNORECASE)
+
+
+def _redact(text: str) -> str:
+    return _MARKER_RE.sub("[REDACTED]", text)
 
 
 def generate_grounded_answer(
@@ -45,7 +55,7 @@ def generate_grounded_answer(
     for p in sorted(relevant, key=lambda x: x.score):
         sources.add(p.source)
         context_blocks.append(
-            f"--- DOKUMENT: {os.path.basename(p.source)} (S. {p.page}, Score: {p.score:.2f}) ---\n{p.text}"
+            f"--- DOKUMENT: {os.path.basename(p.source)} (S. {p.page}, Score: {p.score:.2f}) ---\n{_redact(p.text)}"
         )
     context_str = "\n\n".join(context_blocks)
 
@@ -59,6 +69,6 @@ def generate_grounded_answer(
     )
     return {
         "status": "ANSWERED",
-        "answer": response["message"]["content"],
+        "answer": _redact(response["message"]["content"]),
         "sources": sorted(sources),
     }
