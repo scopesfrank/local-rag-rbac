@@ -5,6 +5,7 @@ Quellen und blockt fail-closed, wenn die Evidenz nicht ausreicht.
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import ollama
@@ -39,11 +40,12 @@ def generate_grounded_answer(
         }
 
     context_blocks, sources = [], set()
-    # Kontext so sortieren, dass das beste Stueck ZULETZT steht (LLMs gewichten das Ende staerker).
-    for p in sorted(points, key=lambda x: x.score):
+    # Nur ausreichend relevante Chunks in den Kontext (unter min_score = Rauschen).
+    relevant = [p for p in points if p.score >= min_score]
+    for p in sorted(relevant, key=lambda x: x.score):
         sources.add(p.source)
         context_blocks.append(
-            f"--- DOKUMENT: {p.source} (S. {p.page}, Score: {p.score:.2f}) ---\n{p.text}"
+            f"--- DOKUMENT: {os.path.basename(p.source)} (S. {p.page}, Score: {p.score:.2f}) ---\n{p.text}"
         )
     context_str = "\n\n".join(context_blocks)
 
