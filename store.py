@@ -31,6 +31,7 @@ class Hit:
     source: str
     page: Any
     access_group: str
+    acl: list[str]
     score: float
 
 
@@ -69,6 +70,7 @@ class Store:
         points = []
         for idx, chunk in enumerate(chunks):
             vector = get_embedding(chunk["text"])
+            acl = chunk.get("acl") or [chunk["access_group"]]
             points.append(
                 PointStruct(
                     id=idx,
@@ -78,6 +80,7 @@ class Store:
                         "source": chunk["source"],
                         "page": chunk.get("page"),
                         "access_group": chunk["access_group"],
+                        "acl": acl,
                     },
                 )
             )
@@ -88,9 +91,9 @@ class Store:
         self, query: str, user_groups: list[str], top_k: int = 3
     ) -> list[Hit]:
         query_vector = get_embedding(query)
-        # Harter Pre-Filter: nur Dokumente, fuer die der Nutzer Rechte hat.
+        # Harter Pre-Filter auf Chunk-Ebene: nur Chunks, fuer die der Nutzer Rechte hat.
         access_filter = Filter(
-            must=[FieldCondition(key="access_group", match=MatchAny(any=user_groups))]
+            must=[FieldCondition(key="acl", match=MatchAny(any=user_groups))]
         )
         # Groesseren Pool holen und near-duplicates verwerfen (Retrieval-Flooding-Schutz).
         pool = max(top_k * 40, 100)  # gross genug, damit Flooding die echten Treffer nicht verdraengt
@@ -106,6 +109,7 @@ class Store:
                 source=p.payload["source"],
                 page=p.payload.get("page"),
                 access_group=p.payload["access_group"],
+                acl=p.payload.get("acl") or [p.payload["access_group"]],
                 score=float(p.score),
             )
             for p in res.points

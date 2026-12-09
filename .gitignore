@@ -23,6 +23,7 @@ dist/
 build/
 coverage/
 .ipynb_checkpoints/
+pytest_run.log
 
 # OS
 .DS_Store

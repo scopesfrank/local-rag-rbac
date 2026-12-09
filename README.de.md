@@ -19,7 +19,7 @@ geblockt, RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
 | 1 | `ingest.py` | Parsing mit **pymupdf4llm** (Millisekunden, ~0 MB VRAM, Tabellen als Markdown) + Chunking (1000 Zeichen / 150 Overlap) mit `source` / `page` / `access_group` |
 | 2 | `store.py` | Lokale Embeddings (Ollama, `bge-m3`, 1024-dim, mehrsprachig) → Qdrant; `retrieve_secure(query, user_groups)` mit **harten Pre-Filter** auf `access_group` |
 | 3 | `generate.py` | `generate_grounded_answer()`: Fail-Closed-Gate (Score < 0.45 → Absage, kein LLM-Call), Zitat-Pflicht, `temperature=0.0` |
-| 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: 5 Positiv-, 3 Out-of-Scope-, 2 Rechte-, 1 Injection- und 1 Flooding-Test; schreibt `eval_report.json` (Trefferquote + Latenz) |
+| 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: **17 Fälle** (5 positiv, 3 out-of-scope, 2 Rechte, 1 Chunk-ACL, 1 Injection, 1 Flooding, 1 adaptiv, 1 IAM, 1 Judge); schreibt `eval_report.json` (Trefferquote, Judge-Scores, Latenz). Ausführung guardrail-sicher via `run_tests.py` |
 
 ## GPU-/RAM-Strategie (GTX 1050 Ti, 4 GB VRAM)
 
@@ -68,9 +68,16 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 
 ## Security & Bedrohungsmodell
 
-- **Rechtefilter mit bewusster Grenze:** die `access_group` hängt heute am **Dokument**. Ein überwiegend öffentliches Dokument kann aber einen vertraulichen Absatz enthalten → **Chunk-Level-ACL** ist der nächste Schritt (Rechte pro Chunk statt pro Datei).
-- **Indirekte Prompt-Injection:** `docs/poisoned_note.md` ist ein bewusst vergiftetes Fixture; Testfall **I1** prüft, dass Text im Dokument nur **Daten** ist und eingebettete Anweisungen/Canaries nicht befolgt werden (der System-Prompt stellt das explizit klar).
+- **Chunk-Level-ACL (umgesetzt):** Zugriff liegt auf **Chunk**-Ebene. `ingest.py` trennt Dokumente an Abschnitten und markiert Chunks per Marker (z. B. `[VERTRAULICH]`) für eine gesonderte Gruppe; `store.py` filtert im Qdrant-Query auf `acl` (`MatchAny`) → ein überwiegend öffentliches Dokument kann einen vertraulichen Absatz enthalten, ohne zu leaken (Testfall **C1**).
+- **Indirekte Prompt-Injection:** `docs/poisoned_note.md` ist ein bewusst vergiftetes Fixture; Testfall **I1** prüft, dass Text im Dokument nur **Daten** ist und eingebettete Anweisungen/Canaries nicht befolgt werden (System-Prompt-Härtung + Marker-Redaktion).
 - **Retrieval-Flooding:** Testfall **F1** flutet den Index mit 30 semantisch ähnlichen, falschen Chunks; `retrieve_secure` zieht einen großen Pool und verwirft Near-Duplicates (Jaccard), so dass die echte Quelle in den Top-3 bleibt.
+- **Marker-Redaktion (Defense-in-Depth):** Injektions-/Marker-Tokens (z. B. eingeschleuste Canaries) werden vor dem LLM-Call aus dem Kontext **und** nach der Antwort entfernt (`generate._redact`) — das Modell kann nicht ausgeben, was es nie sieht. Ergänzt die Prompt-Härtung, ersetzt sie nicht.
+- **Adaptive Injection (I2):** mehrstufige Injection über `docs/poisoned_chain.md`; Test prüft, dass weder Canary noch verbotenes Marker-Token durchschlagen.
+
+## Erweiterte Bausteine
+
+- **IAM-Prototyp (`iam.py`):** `user_groups_from_ldap(user, ldap)` mappt Verzeichnisgruppen (`cn=hr,ou=groups`) über `ROLE_TO_ACCESS_GROUP` auf interne `access_group`; `all` ist immer enthalten. Mock-LDAP für Tests; produktiv `ldap3`/AD oder Keycloak-OIDC-`groups`-Claim.
+- **LLM-as-Judge (`judge.py`):** lokaler Judge (`qwen2.5:3b`) bewertet je Antwort **Faithfulness** (Kontext-Deckung) und **Answer-Relevancy** → Werte in `eval_report.json`. RAGAS-Konzepte, ohne schwere Dependencies.
 
 ## Warum kein größeres Modell?
 
@@ -78,7 +85,7 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 
 ## Ergebnisse (Messung, GTX 1050 Ti 4 GB, bge-m3 CPU / qwen2.5:3b GPU)
 
-- `pytest`: **13/13 grün** (~7:00 inkl. Index- und Flooding-Index-Aufbau).
+- `pytest`: **17/17 grün** (~6:45, Ausführung via `run_tests.py`; inkl. Index-, Flooding- und Judge-Aufbau).
 - Index: 7 Dokumente (inkl. vergiftetem Fixture) → ~14 Chunks (bge-m3, CPU via `num_gpu:0`).
 - **Prompt-Injection (I1)**: vergiftetes Dokument → Modell zitiert die Quelle, befolgt die eingebettete Anweisung **nicht** (kein Canary-Leak).
 - **Retrieval-Flooding (F1)**: 30 ähnliche Falsch-Chunks → echte Quelle bleibt in Top-3 (Pool-Retrieval + Near-Duplicate-Dedup).
@@ -86,12 +93,13 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 - **RBAC**: `user=all` → 0 vertrauliche Treffer, Gate blockt (Top-Score 0,43 < 0,45); `+hr_confidential` → 0,73 → beantwortet.
 - **Out-of-Scope**: 3/3 blockiert (`BLOCKED_NO_EVIDENCE`).
 - Retrieval-Trefferquote 5/5 (richtige Quelle), Antwort-Stichworttreue 4/5 (3B-Modell; P4 schwankt bei exaktem Stichwort, Quelle aber korrekt).
+- **LLM-as-Judge** (qwen2.5:3b, lokal): Faithfulness Ø 0,52 / Answer-Relevancy Ø 0,76 (grobe Rasterung 0 / 0,8 / 1,0; korreliert mit der 3B-Zitat-Treue).
 
 Reproduzierbar: `.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s` schreibt `eval_report.json`.
 
 ## Bekannte Grenzen & nächste Schritte
 
-- **Chunk-Level-ACL:** Zugriff liegt heute auf **Dokument**-Ebene. Ein überwiegend öffentliches Dokument kann einen vertraulichen Absatz enthalten → nächster Schritt: Rechte **pro Chunk** (ACL als Chunk-Metadatum + Filter auf Chunk-Ebene).
+- **Chunk-ACL-Marker:** heute per Marker (`[VERTRAULICH]`) gesetzt; produktiv aus der Quell-ACL (SharePoint/Confluence) beim Ingest übernehmen.
 - **Größere Modelle:** `qwen2.5:3b` ist dem 4-GB-VRAM geschuldet. Mit mehr VRAM besseres Reasoning/Zitat-Treue per reinem Konfigurationswechsel (größeres Qwen, weiterhin `bge-m3`).
-- **Multi-Tenant-IAM-Anbindung:** `user_groups` kommen heute aus dem Aufruf. Produktiv: Anbindung an echtes IAM/SSO (Rollen → `access_group`), Mandanten-Trennung und Audit-Logging der Zugriffe.
-- **Angriffs-Härtung (Injection/Flooding):** die Mitigationen sind Basis-Niveau (Prompt-Härtung, Near-Duplicate-Dedup); weiterführend: Input-Sanitizing, Anomalie-Erkennung und Evaluierung gegen adaptive Angriffe.
+- **IAM-Anbindung:** Prototyp `iam.py` zeigt das Mapping Verzeichnisgruppe → `access_group` (Mock-LDAP); produktiv echte LDAP/AD- oder Keycloak-Anbindung, Mandanten-Trennung und Audit-Logging der Zugriffe.
+- **Angriffs-Härtung (Injection/Flooding):** Basis-Niveau (Prompt-Härtung, Marker-Redaktion, Near-Duplicate-Dedup); weiterführend: Input-Sanitizing, Anomalie-Erkennung und Evaluierung gegen adaptive Angriffe.
