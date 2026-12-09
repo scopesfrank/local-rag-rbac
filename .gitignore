@@ -22,6 +22,7 @@ qdrant_db/
 dist/
 build/
 coverage/
+.ipynb_checkpoints/
 
 # OS
 .DS_Store
