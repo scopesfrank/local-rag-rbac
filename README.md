@@ -42,7 +42,12 @@ ollama pull qwen2.5:3b
 
 # 3) Run
 .venv/Scripts/python -m pytest test_rag_pipeline.py -v -s
+
+# 4) Interactive (JupyterLab)
+.venv/Scripts/python -m pip install -r requirements-dev.txt
+.venv/Scripts/python -m jupyter lab    # http://localhost:8888  →  notebooks/rag_experiment.ipynb
 ```
+The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the RBAC comparison (with/without permission) and the prompt-injection test interactively.
 
 ## Documents (sample dataset)
 
