@@ -2,8 +2,23 @@
 
 # local-rag-rbac - Local RAG with RBAC, fail-closed gate & evidence
 
+[![CI](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml/badge.svg)](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml)
+
 Evidence project: four stages, as described in the training plan. Everything runs **locally** (no cloud) - data sovereignty, an access filter,
 a hallucination brake, and automated evaluation.
+
+## Quick start (local)
+
+```bash
+cd local-rag-rbac
+python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+ollama pull bge-m3 && ollama pull qwen2.5:3b
+python demo.py
+```
+
+Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Threat model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
+Tests: [TESTING.md](TESTING.md) · Security: [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md).
 
 ## Why (RBAC in action)
 
