@@ -1,8 +1,8 @@
 🌐 [English](README.md) · [Deutsch](README.de.md)
 
-# local-rag-rbac — Local RAG with RBAC, fail-closed gate & evidence
+# local-rag-rbac - Local RAG with RBAC, fail-closed gate & evidence
 
-Evidence project: four stages, as described in the training plan. Everything runs **locally** (no cloud) — data sovereignty, an access filter,
+Evidence project: four stages, as described in the training plan. Everything runs **locally** (no cloud) - data sovereignty, an access filter,
 a hallucination brake, and automated evaluation.
 
 ## Why (RBAC in action)
@@ -14,7 +14,7 @@ Same question, different permissions:
 | "What is the average salary in the IT department?" | `all` | `BLOCKED_NO_EVIDENCE` |
 | same query | `all` + `hr_confidential` | answered, with citation `[hr_gehaltsrichtlinie.pdf]` |
 
-Confidential **paragraphs** inside otherwise-public documents are filtered per chunk — without leaking the whole document.
+Confidential **paragraphs** inside otherwise-public documents are filtered per chunk - without leaking the whole document.
 
 ## Demo
 
@@ -56,7 +56,7 @@ Two models must not fight over VRAM (model-swapping trap). Therefore:
 
 ## Scaling (configuration only)
 
-The architecture separates logic from hardware — more VRAM means **only a configuration change**, no code change:
+The architecture separates logic from hardware - more VRAM means **only a configuration change**, no code change:
 
 | VRAM | LLM | Embedding | Note |
 |---|---|---|---|
@@ -65,7 +65,7 @@ The architecture separates logic from hardware — more VRAM means **only a conf
 | 24 GB | `qwen2.5:14b` | `bge-m3` on GPU | `num_ctx` 8192 |
 | 48 GB+ | `qwen2.5:32b` | `bge-m3` on GPU | multi-tenant / concurrency |
 
-Only `generate.GEN_MODEL`, `store.EMBED_MODEL` and the `options` (`num_gpu`, `num_ctx`) change — pipeline, RBAC, gate and tests stay identical.
+Only `generate.GEN_MODEL`, `store.EMBED_MODEL` and the `options` (`num_gpu`, `num_ctx`) change - pipeline, RBAC, gate and tests stay identical.
 
 ## Setup
 
@@ -90,12 +90,12 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 
 `docs/manifest.json` assigns an access group to each document:
 
-- `docs/netzwerk_technik.pdf` — `all` (PDF with tables: server inventory, network segments)
-- `docs/it_sicherheitsrichtlinie.md` — `all`
-- `docs/backup_konzept.pdf` — `all`
-- `docs/hr_gehaltsrichtlinie.pdf` — `hr_confidential`
-- `docs/compliance_notiz.md` — `management`
-- `docs/poisoned_note.md` — `all` (deliberately poisoned fixture for the injection test; fictional domain: "Acme Corp.")
+- `docs/netzwerk_technik.pdf` - `all` (PDF with tables: server inventory, network segments)
+- `docs/it_sicherheitsrichtlinie.md` - `all`
+- `docs/backup_konzept.pdf` - `all`
+- `docs/hr_gehaltsrichtlinie.pdf` - `hr_confidential`
+- `docs/compliance_notiz.md` - `management`
+- `docs/poisoned_note.md` - `all` (deliberately poisoned fixture for the injection test; fictional domain: "Acme Corp.")
 
 ## Evidence goals (stage-4 self-check)
 
@@ -108,17 +108,17 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 - **Chunk-level ACL (implemented):** access lives at the **chunk** level. `ingest.py` splits documents at section boundaries and marks chunks via a marker (e.g. `[VERTRAULICH]`) for a dedicated group; `store.py` filters the Qdrant query on `acl` (`MatchAny`) → a mostly-public document can contain a confidential paragraph without leaking it (case **C1**).
 - **Indirect prompt injection:** `docs/poisoned_note.md` is a deliberately poisoned fixture; case **I1** verifies that text inside documents is treated as **data** only and embedded instructions/canaries are not followed (system-prompt hardening + marker redaction).
 - **Retrieval flooding:** case **F1** floods the index with 30 semantically similar but wrong chunks; `retrieve_secure` fetches a large pool and discards near-duplicates (Jaccard) so the correct source stays in the top-3.
-- **Marker redaction (defense in depth):** injection/marker tokens (e.g. injected canaries) are removed from the context **and** the answer (`generate._redact`) — the model cannot output what it never sees. Complements prompt hardening, does not replace it.
+- **Marker redaction (defense in depth):** injection/marker tokens (e.g. injected canaries) are removed from the context **and** the answer (`generate._redact`) - the model cannot output what it never sees. Complements prompt hardening, does not replace it.
 - **Adaptive injection (I2):** multi-stage injection via `docs/poisoned_chain.md`; the test checks that neither the canary nor the forbidden marker token gets through.
 - **Groundedness check:** cited sources are verified against the actually retrieved chunks (`generate.check_grounded`); unknown/fabricated citations are flagged as `unknown_citations`.
 - **Red-team suite:** known payload classes (ignore-previous, role switch, exfiltration) with pass/fail in `eval_report.json` (`redteam.py`).
 
 ## Threat Model & Non-Goals
 
-- **Indirect prompt injection is NOT fully prevented** — an open problem in LLM systems. The goal is **damage limitation + measurement**, not a guarantee.
+- **Indirect prompt injection is NOT fully prevented** - an open problem in LLM systems. The goal is **damage limitation + measurement**, not a guarantee.
 - **Mitigations:** the RBAC pre-filter limits the blast radius to authorized users; ingestion is **manually curated** (no open uploads); the **groundedness check** discards unsupported/fabricated citations; the **red-team suite** measures resistance to known payload classes; marker redaction strips injected canaries.
-- **The relevance threshold is NOT an injection defense** — it prevents hallucinations under weak evidence, not manipulation via strong evidence.
-- **Honest limit "small model":** instruction-following robustness scales with model capacity — `qwen2.5:3b` is tendentially **more vulnerable** than large models. That is why we rely on **architecture** (RBAC, groundedness check, ingestion control), not on the model's judgement.
+- **The relevance threshold is NOT an injection defense** - it prevents hallucinations under weak evidence, not manipulation via strong evidence.
+- **Honest limit "small model":** instruction-following robustness scales with model capacity - `qwen2.5:3b` is tendentially **more vulnerable** than large models. That is why we rely on **architecture** (RBAC, groundedness check, ingestion control), not on the model's judgement.
 - **Non-goals:** no protection against an attacker with write access to the ingestion pipeline; no guarantee against novel (adaptive) payloads.
 
 ## Extended building blocks

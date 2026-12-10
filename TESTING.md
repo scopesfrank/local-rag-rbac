@@ -54,5 +54,5 @@ Erwartung: pytest 13/13 grün (~7 min inkl. Index-/Flooding-Aufbau); RBAC ohne R
 Jedes Projekt hat einen englischen (`README.md`) und einen deutschen (`README.de.md`)
 README, querverlinkt in Zeile 1 (`🌐 [English] … · [Deutsch] …`).
 
-Tipp: Beim Testen des Gates ggf. mit `git commit --no-verify` NICHT umgehen — das ist per
+Tipp: Beim Testen des Gates ggf. mit `git commit --no-verify` NICHT umgehen - das ist per
 `tool_guard` gesperrt und genau der Sinn der Sache.
