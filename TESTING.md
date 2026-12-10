@@ -26,14 +26,14 @@ printf 'aaaaaaaaaaaaaa\n' > secret.key && git add -f secret.key
 git commit -m key                      # -> fragt: "[r]emove / Enter=abbrechen"
 ```
 
-Gate-Datei: `C:\Users\User\AppData\Local\hermes\scripts\release_gate_commit.py`
-Verdrahtung: `git config --global core.hooksPath` = `C:/Users/User/AppData/Local/hermes/git-hooks`
+Gate-Datei: `%LOCALAPPDATA%\hermes\scripts\release_gate_commit.py`
+Verdrahtung: `git config --global core.hooksPath` = `%LOCALAPPDATA%\hermes\git-hooks`
 Kill-Switch (nur bewusst, einmalig): `RELEASE_GATE_DISABLE=1 git commit ...`
 
 ## B) RAG-Projekt (local-rag-rbac)
 
 ```bash
-cd C:\Users\User\Hermes\local-rag-rbac
+cd local-rag-rbac
 
 # Modelle (einmalig)
 ollama pull bge-m3
