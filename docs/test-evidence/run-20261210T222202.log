@@ -1,0 +1,16 @@
+# test-evidence raw log
+repo: local-rag-rbac
+run_at: 2026-12-10T22:13:35+0100
+command: <hermes-root>\local-rag-rbac\.venv\Scripts\python.exe run_tests.py
+cwd: <hermes-root>\local-rag-rbac
+os: Windows-11-10.0.26300-SP0
+python: 3.14.9
+exit_code: 0
+duration_s: 502.7
+status: pass
+------------------------------------------------------------
+EXIT 0
+--- Zusammenfassung (Payload-frei) ---
+22 passed, 5 warnings in 497.97s (0:08:17)
+(Voll-Log: pytest_run.log)
+
