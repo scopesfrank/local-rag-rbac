@@ -166,3 +166,9 @@ Das RBAC-Recht wird ueber die **Modell-ID** gewaehlt (`rag-gate-all` = nur oeffe
 - **Größere Modelle:** `qwen2.5:3b` ist dem 4-GB-VRAM geschuldet. Mit mehr VRAM besseres Reasoning/Zitat-Treue per reinem Konfigurationswechsel (größeres Qwen, weiterhin `bge-m3`).
 - **IAM-Anbindung:** Prototyp `iam.py` zeigt das Mapping Verzeichnisgruppe → `access_group` (Mock-LDAP); produktiv echte LDAP/AD- oder Keycloak-Anbindung, Mandanten-Trennung und Audit-Logging der Zugriffe.
 - **Angriffs-Härtung (Injection/Flooding):** Basis-Niveau (Prompt-Härtung, Marker-Redaktion, Near-Duplicate-Dedup); weiterführend: Input-Sanitizing, Anomalie-Erkennung und Evaluierung gegen adaptive Angriffe.
+
+##
+
+## Entwicklung & Provenienz
+
+Dieses Projekt wurde aus Sicherheitsgründen zunächst in einer isolierten lokalen Umgebung entwickelt. Das öffentliche Repository startet mit einem bereinigten Snapshot; es enthält nicht die ursprüngliche private Commit-Historie. Die Weiterentwicklung erfolgt inkrementell in diesem Repository - mit öffentlicher CI, signierten Commits und Release-Tags. Alle Secrets und umgebungsspezifischen Daten wurden vor der Veröffentlichung entfernt.

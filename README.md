@@ -166,3 +166,9 @@ RBAC is selected by the **model id** (`rag-gate-all` = public only, `rag-gate-hr
 - **Larger models:** `qwen2.5:3b` is dictated by the 4 GB VRAM. With more VRAM, better reasoning/citation fidelity is a pure configuration change (larger Qwen, still `bge-m3`).
 - **IAM integration:** prototype `iam.py` shows the directory-group → `access_group` mapping (mock LDAP); in production a real LDAP/AD or Keycloak integration, tenant isolation and audit logging.
 - **Attack hardening (injection/flooding):** baseline (prompt hardening, marker redaction, near-duplicate dedup); further work: input sanitizing, anomaly detection and evaluation against adaptive attacks.
+
+##
+
+## Development & provenance
+
+This project was initially developed in an isolated local environment for security reasons. The public repository starts with a sanitized snapshot; it does not contain the original private commit history. Future development is done incrementally in this repository with public CI, signed commits, and release tags. All secrets and environment-specific data were removed before publication.
