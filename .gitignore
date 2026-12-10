@@ -17,6 +17,7 @@ venv/
 # Runtime / Data
 qdrant_db/
 *.log
+!docs/test-evidence/*.log
 deploy/open-notebook/notebook_data/
 deploy/open-notebook/surreal_data/
 
