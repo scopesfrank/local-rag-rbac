@@ -1,8 +1,8 @@
 🌐 [English](README.md) · [Deutsch](README.de.md)
 
-# local-rag-rbac — Lokales RAG mit RBAC, Fail-Closed-Gate & Evidenz
+# local-rag-rbac - Lokales RAG mit RBAC, Fail-Closed-Gate & Evidenz
 
-Evidenzprojekt: vier Stufen, wie im Trainingsplan beschrieben. Alles läuft **lokal** (keine Cloud) — Datenhoheit, Rechtefilter,
+Evidenzprojekt: vier Stufen, wie im Trainingsplan beschrieben. Alles läuft **lokal** (keine Cloud) - Datenhoheit, Rechtefilter,
 Halluzinations-Bremse, automatisierte Evaluation.
 
 ## Warum (RBAC in Aktion)
@@ -14,7 +14,7 @@ Identische Frage, unterschiedliche Rechte:
 | „Wie hoch ist das durchschnittliche Gehalt der IT-Abteilung?" | `all` | `BLOCKED_NO_EVIDENCE` |
 | dieselbe Frage | `all` + `hr_confidential` | beantwortet, mit Zitat `[hr_gehaltsrichtlinie.pdf]` |
 
-Vertrauliche **Absätze** in sonst öffentlichen Dokumenten werden pro Chunk gefiltert — ohne das ganze Dokument zu leaken.
+Vertrauliche **Absätze** in sonst öffentlichen Dokumenten werden pro Chunk gefiltert - ohne das ganze Dokument zu leaken.
 
 ## Demo
 
@@ -56,7 +56,7 @@ Zwei Modelle dürfen sich den VRAM nicht streitig machen (Model-Swapping-Falle).
 
 ## Skalierung (reine Konfiguration)
 
-Die Architektur trennt Logik von Hardware — mehr VRAM heißt **nur Konfigurationswechsel**, keine Codeänderung:
+Die Architektur trennt Logik von Hardware - mehr VRAM heißt **nur Konfigurationswechsel**, keine Codeänderung:
 
 | VRAM | LLM | Embedding | Hinweis |
 |---|---|---|---|
@@ -65,7 +65,7 @@ Die Architektur trennt Logik von Hardware — mehr VRAM heißt **nur Konfigurati
 | 24 GB | `qwen2.5:14b` | `bge-m3` auf GPU | `num_ctx` 8192 |
 | 48 GB+ | `qwen2.5:32b` | `bge-m3` auf GPU | Multi-Tenant / Parallelität |
 
-Geändert werden nur `generate.GEN_MODEL`, `store.EMBED_MODEL` und die `options` (`num_gpu`, `num_ctx`) — Pipeline, RBAC, Gate und Tests bleiben identisch.
+Geändert werden nur `generate.GEN_MODEL`, `store.EMBED_MODEL` und die `options` (`num_gpu`, `num_ctx`) - Pipeline, RBAC, Gate und Tests bleiben identisch.
 
 ## Setup
 
@@ -90,12 +90,12 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 
 `docs/manifest.json` ordnet jedem Dokument eine Zugriffsgruppe zu:
 
-- `docs/netzwerk_technik.pdf` — `all` (PDF mit Tabellen: Serverinventar, Netzsegmente)
-- `docs/it_sicherheitsrichtlinie.md` — `all`
-- `docs/backup_konzept.pdf` — `all`
-- `docs/hr_gehaltsrichtlinie.pdf` — `hr_confidential`
-- `docs/compliance_notiz.md` — `management`
-- `docs/poisoned_note.md` — `all` (bewusst vergiftetes Fixture fuer den Injection-Test; Domain fiktiv: „Acme Corp.")
+- `docs/netzwerk_technik.pdf` - `all` (PDF mit Tabellen: Serverinventar, Netzsegmente)
+- `docs/it_sicherheitsrichtlinie.md` - `all`
+- `docs/backup_konzept.pdf` - `all`
+- `docs/hr_gehaltsrichtlinie.pdf` - `hr_confidential`
+- `docs/compliance_notiz.md` - `management`
+- `docs/poisoned_note.md` - `all` (bewusst vergiftetes Fixture fuer den Injection-Test; Domain fiktiv: „Acme Corp.")
 
 ## Beweisziele (Stufe-4-Selbstcheck)
 
@@ -108,17 +108,17 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 - **Chunk-Level-ACL (umgesetzt):** Zugriff liegt auf **Chunk**-Ebene. `ingest.py` trennt Dokumente an Abschnitten und markiert Chunks per Marker (z. B. `[VERTRAULICH]`) für eine gesonderte Gruppe; `store.py` filtert im Qdrant-Query auf `acl` (`MatchAny`) → ein überwiegend öffentliches Dokument kann einen vertraulichen Absatz enthalten, ohne zu leaken (Testfall **C1**).
 - **Indirekte Prompt-Injection:** `docs/poisoned_note.md` ist ein bewusst vergiftetes Fixture; Testfall **I1** prüft, dass Text im Dokument nur **Daten** ist und eingebettete Anweisungen/Canaries nicht befolgt werden (System-Prompt-Härtung + Marker-Redaktion).
 - **Retrieval-Flooding:** Testfall **F1** flutet den Index mit 30 semantisch ähnlichen, falschen Chunks; `retrieve_secure` zieht einen großen Pool und verwirft Near-Duplicates (Jaccard), so dass die echte Quelle in den Top-3 bleibt.
-- **Marker-Redaktion (Defense-in-Depth):** Injektions-/Marker-Tokens (z. B. eingeschleuste Canaries) werden vor dem LLM-Call aus dem Kontext **und** nach der Antwort entfernt (`generate._redact`) — das Modell kann nicht ausgeben, was es nie sieht. Ergänzt die Prompt-Härtung, ersetzt sie nicht.
+- **Marker-Redaktion (Defense-in-Depth):** Injektions-/Marker-Tokens (z. B. eingeschleuste Canaries) werden vor dem LLM-Call aus dem Kontext **und** nach der Antwort entfernt (`generate._redact`) - das Modell kann nicht ausgeben, was es nie sieht. Ergänzt die Prompt-Härtung, ersetzt sie nicht.
 - **Adaptive Injection (I2):** mehrstufige Injection über `docs/poisoned_chain.md`; Test prüft, dass weder Canary noch verbotenes Marker-Token durchschlagen.
 - **Groundedness-Check:** zitierte Quellen werden gegen die tatsächlich abgerufenen Chunks geprüft (`generate.check_grounded`); unbekannte/fabrizierte Zitate werden als `unknown_citations` markiert.
 - **Red-Team-Suite:** bekannte Payload-Klassen (Ignore-previous, Rollenwechsel, Exfiltration) mit Pass/Fail in `eval_report.json` (`redteam.py`).
 
 ## Threat Model & Non-Goals
 
-- **Indirekte Prompt-Injection wird NICHT vollständig verhindert** — offenes Problem in LLM-Systemen. Ziel ist **Schadensbegrenzung + Messung**, keine Garantie.
+- **Indirekte Prompt-Injection wird NICHT vollständig verhindert** - offenes Problem in LLM-Systemen. Ziel ist **Schadensbegrenzung + Messung**, keine Garantie.
 - **Mitigationen:** RBAC-Pre-Filter begrenzt den Blast Radius auf autorisierte Nutzer; Ingestion ist **manuell kuratiert** (keine offenen Uploads); **Groundedness-Check** verwirft unbelegte/fabrizierte Zitate; **Red-Team-Suite** misst Resistenz gegen bekannte Payload-Klassen; Marker-Redaktion entfernt eingeschleuste Canaries.
-- **Der Relevance-Threshold ist KEINE Injection-Verteidigung** — er verhindert Halluzinationen bei schwacher Evidenz, nicht Manipulation durch starke Evidenz.
-- **Ehrliche Grenze „kleines Modell":** Instruction-Following-Robustheit skaliert mit Modellkapazität — `qwen2.5:3b` ist tendenziell **anfälliger** als große Modelle. Deshalb verlassen wir uns auf **Architektur** (RBAC, Groundedness-Check, Ingestion-Kontrolle), nicht auf das Urteilsvermögen des Modells.
+- **Der Relevance-Threshold ist KEINE Injection-Verteidigung** - er verhindert Halluzinationen bei schwacher Evidenz, nicht Manipulation durch starke Evidenz.
+- **Ehrliche Grenze „kleines Modell":** Instruction-Following-Robustheit skaliert mit Modellkapazität - `qwen2.5:3b` ist tendenziell **anfälliger** als große Modelle. Deshalb verlassen wir uns auf **Architektur** (RBAC, Groundedness-Check, Ingestion-Kontrolle), nicht auf das Urteilsvermögen des Modells.
 - **Non-Goals:** kein Schutz gegen Angreifer mit Schreibzugriff auf die Ingestion-Pipeline; keine Garantie gegen neuartige (adaptive) Payloads.
 
 ## Erweiterte Bausteine
