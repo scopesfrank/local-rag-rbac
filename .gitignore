@@ -17,6 +17,8 @@ venv/
 # Runtime / Data
 qdrant_db/
 *.log
+deploy/open-notebook/notebook_data/
+deploy/open-notebook/surreal_data/
 
 # Build / Dist
 dist/
