@@ -1,0 +1,54 @@
+# Open Notebook as an alternative frontend for the local RAG stack.
+#
+# Reuses the Ollama instance that already runs on the HOST (with bge-m3 +
+# qwen2.5:3b) instead of bundling a second Ollama container - see
+# docs/0-START-HERE/quick-start-external-ollama.md upstream.
+#
+# Based on the official compose file:
+#   https://github.com/lfnovo/open-notebook/blob/main/docker-compose.yml
+# Changes here: ports bound to 127.0.0.1 (not the whole network) and an
+# extra_hosts entry so the container can reach the host Ollama.
+#
+# Start:   docker compose up -d      (Docker Desktop must be running)
+# UI:      http://localhost:8502
+# API:     http://localhost:5055/docs
+services:
+  surrealdb:
+    image: surrealdb/surrealdb:v2
+    command: ["start", "--log", "info", "--user", "${SURREAL_USER:-root}", "--pass", "${SURREAL_PASSWORD:-root}", "rocksdb:/mydata/mydatabase.db"]
+    user: root
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./surreal_data:/mydata
+    environment:
+      - SURREAL_EXPERIMENTAL_GRAPHQL=true
+    restart: always
+    pull_policy: always
+
+  open_notebook:
+    image: lfnovo/open_notebook:v1-latest
+    ports:
+      - "127.0.0.1:8502:8502"   # Web UI
+      - "127.0.0.1:5055:5055"   # REST API
+    environment:
+      - OPEN_NOTEBOOK_ENCRYPTION_KEY=${OPEN_NOTEBOOK_ENCRYPTION_KEY:-change-me-to-a-secret-string}
+      - OPEN_NOTEBOOK_PASSWORD=${OPEN_NOTEBOOK_PASSWORD:-}
+      - SURREAL_URL=ws://surrealdb:8000/rpc
+      - SURREAL_USER=${SURREAL_USER:-root}
+      - SURREAL_PASSWORD=${SURREAL_PASSWORD:-root}
+      - SURREAL_NAMESPACE=open_notebook
+      - SURREAL_DATABASE=open_notebook
+      # One background task at a time - the host Ollama serves one small GPU
+      # model, so parallel jobs would fight over it.
+      - OPEN_NOTEBOOK_WORKER_MAX_TASKS=1
+    volumes:
+      - ./notebook_data:/app/data
+    # Reach the Ollama that runs on the host (Windows/macOS: automatic;
+    # Linux: the mapping below adds the host-gateway alias).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - surrealdb
+    restart: always
+    pull_policy: always

@@ -146,6 +146,20 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 
 Reproducible: `.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s` writes `eval_report.json`.
 
+## Testing the gate through Open Notebook
+
+The gate is a plain Python function pair (`retrieve_secure` + `generate_grounded_answer`), not an HTTP service. `gate_bridge.py` closes that gap: it exposes the **real** gate as an OpenAI-compatible model, so a frontend like [Open Notebook](https://github.com/lfnovo/open-notebook) can drive and test it over HTTP.
+
+```bash
+python gate_bridge.py --port 8099
+# GET  /v1/models          -> rag-gate-all, rag-gate-hr, rag-gate-management
+# POST /v1/chat/completions  -> runs the gate
+```
+
+RBAC is selected by the **model id** (`rag-gate-all` = public only, `rag-gate-hr` = + `hr_confidential`, `rag-gate-management` = + `management`), so the frontend switches permissions without special headers. Bring up Open Notebook with [`deploy/open-notebook/docker-compose.yml`](deploy/open-notebook/docker-compose.yml), add the bridge as an **OpenAI-compatible** provider (Base URL `http://host.docker.internal:8099/v1`), then chat - the gate blocks or answers exactly as in the pipeline.
+
+`test_open_notebook_gate.py` verifies this: four bridge tests that run **without Docker** (RBAC pre-filter + fail-closed gate over HTTP) plus one end-to-end Open Notebook test that is **skipped** unless `OPEN_NOTEBOOK_URL` is reachable.
+
 ## Known limitations & next steps
 
 - **Chunk-ACL marker:** currently set via a marker (`[VERTRAULICH]`); in production, ingest the source ACL (SharePoint/Confluence) instead.
