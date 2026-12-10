@@ -131,6 +131,13 @@ def _on_reachable() -> bool:
                     reason=f"Open Notebook nicht erreichbar ({ON_URL}) - Docker/compose starten")
 def test_open_notebook_gate_roundtrip(bridge):
     """Drive the gate through Open Notebook: blocked without rights, answered with."""
+    # 0) Sauberer Start: alte Bridge-Credentials dieses Tests entfernen, sonst
+    #    kollidieren Modellnamen ueber Laeufe hinweg.
+    _, creds = _http("GET", f"{ON_URL}/credentials")
+    for c in creds:
+        if c.get("provider") == "openai_compatible":
+            _http("DELETE", f"{ON_URL}/credentials/{c['id']}")
+
     # 1) Bridge als OpenAI-kompatiblen Provider registrieren (aus dem Container
     #    heraus ueber host.docker.internal erreichbar).
     status, cred = _http("POST", f"{ON_URL}/credentials", {
@@ -143,10 +150,22 @@ def test_open_notebook_gate_roundtrip(bridge):
     cred_id = cred.get("id")
     assert cred_id, f"keine credential id: {cred}"
 
-    # 2) Modelle entdecken + registrieren.
-    _http("POST", f"{ON_URL}/credentials/{cred_id}/discover")
-    _http("POST", f"{ON_URL}/credentials/{cred_id}/register-models",
-          {"model_ids": list(gate_bridge.ROLE_MAP)})
+    # 2) Modelle entdecken + registrieren. register-models erwartet die
+    #    entdeckten Modelle als {name, provider, model_type} (nicht nur ids).
+    status, disc = _http("POST", f"{ON_URL}/credentials/{cred_id}/discover")
+    assert status in (200, 201), f"discover fehlgeschlagen: {status} {disc}"
+    reg = [{"name": d["name"], "provider": d["provider"], "model_type": "language"}
+           for d in disc.get("discovered", [])]
+    assert reg, f"discover lieferte keine Modelle: {disc}"
+    status, registered = _http("POST", f"{ON_URL}/credentials/{cred_id}/register-models",
+                               {"models": reg})
+    assert status in (200, 201), f"register-models fehlgeschlagen: {status} {registered}"
+
+    # 2b) chat/execute adressiert Modelle ueber ihre interne id -> per Name aufloesen.
+    _, models = _http("GET", f"{ON_URL}/models")
+    ids_by_name = {m["name"]: m["id"] for m in models if m.get("credential") == cred_id}
+    assert "rag-gate-all" in ids_by_name and "rag-gate-hr" in ids_by_name, \
+        f"registrierte Modelle fehlen: {ids_by_name}"
 
     # 3) Notebook + Chat-Session anlegen.
     status, nb = _http("POST", f"{ON_URL}/notebooks",
@@ -159,16 +178,16 @@ def test_open_notebook_gate_roundtrip(bridge):
     # 4) Ohne Recht -> blockiert; mit Recht -> beantwortet.
     _, blocked = _http("POST", f"{ON_URL}/chat/execute", {
         "session_id": sess["id"], "message": HR_QUERY,
-        "model_override": "rag-gate-all",
-        "context": {"include_sources": True, "include_notes": True},
+        "model_override": ids_by_name["rag-gate-all"],
+        "context": {"sources": [], "notes": []},
     })
     blocked_text = json.dumps(blocked, ensure_ascii=False).lower()
     assert "keine belastbaren informationen" in blocked_text or "blocked" in blocked_text
 
     _, answered = _http("POST", f"{ON_URL}/chat/execute", {
         "session_id": sess["id"], "message": HR_QUERY,
-        "model_override": "rag-gate-hr",
-        "context": {"include_sources": True, "include_notes": True},
+        "model_override": ids_by_name["rag-gate-hr"],
+        "context": {"sources": [], "notes": []},
     })
     answered_text = json.dumps(answered, ensure_ascii=False).lower()
     assert "gehalt" in answered_text or "hr_gehaltsrichtlinie" in answered_text
