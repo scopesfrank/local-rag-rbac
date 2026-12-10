@@ -2,6 +2,8 @@
 
 # local-rag-rbac - Lokales RAG mit RBAC, Fail-Closed-Gate & Evidenz
 
+[![CI](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml/badge.svg)](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml)
+
 Evidenzprojekt: vier Stufen, wie im Trainingsplan beschrieben. Alles läuft **lokal** (keine Cloud) - Datenhoheit, Rechtefilter,
 Halluzinations-Bremse, automatisierte Evaluation.
 
