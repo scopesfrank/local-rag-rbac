@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  syntax:
     name: Syntax check (source)
     runs-on: ubuntu-latest
     steps:
@@ -18,5 +18,30 @@ jobs:
           python-version: '3.x'
       - name: Compile all Python sources
         run: python -m py_compile *.py
-      # The full test suite (test_rag_pipeline.py) needs local Ollama models (bge-m3,
-      # qwen2.5:3b) and, for the Open-Notebook level, Docker - see TESTING.md.
+
+  tests:
+    # The pipeline is on-prem by design: embeddings (bge-m3) and generation
+    # (qwen2.5:3b) run against a local Ollama server, no cloud. CI stands up
+    # that same server so the suite is verifiable in the open, not only locally.
+    name: "Test suite (local Ollama: bge-m3 + qwen2.5:3b)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull bge-m3
+          ollama pull qwen2.5:3b
+      - name: Run evidence test suite (payload-scrubbed output)
+        run: python run_tests.py
