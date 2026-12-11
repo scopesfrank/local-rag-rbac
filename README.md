@@ -8,7 +8,7 @@
 > reference build - e.g. the IAM integration is a prototype - **not a hardened production
 > deployment**.
 
-Evidence project: four stages, as described in the training plan. Everything runs **locally** (no cloud) - data sovereignty, an access filter,
+Evidence project: four stages - a worked reference for a local, governed RAG. Everything runs **locally** (no cloud) - data sovereignty, an access filter,
 a hallucination brake, and automated evaluation.
 
 ## Quick start (local)
@@ -190,4 +190,4 @@ RBAC is selected by the **model id** (`rag-gate-all` = public only, `rag-gate-hr
 
 ## Development & provenance
 
-This project was initially developed in an isolated local environment for security reasons. The public repository starts with a sanitized snapshot; it does not contain the original private commit history. Future development is done incrementally in this repository with public CI, signed commits, and release tags. All secrets and environment-specific data were removed before publication.
+This project was initially developed in an isolated local environment for security reasons. The public repository starts with a sanitized snapshot; it does not contain the original private commit history. Future development is done incrementally in this repository with public CI, and release tags. All secrets and environment-specific data were removed before publication.

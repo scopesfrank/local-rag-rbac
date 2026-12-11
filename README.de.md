@@ -8,7 +8,7 @@
 > ein Referenz-Build - z. B. ist die IAM-Integration ein Prototyp - **kein gehärtetes
 > Produktiv-Deployment**.
 
-Evidenzprojekt: vier Stufen, wie im Trainingsplan beschrieben. Alles läuft **lokal** (keine Cloud) - Datenhoheit, Rechtefilter,
+Evidenzprojekt: vier Stufen - eine ausgearbeitete Referenz für ein lokales, governiertes RAG. Alles läuft **lokal** (keine Cloud) - Datenhoheit, Rechtefilter,
 Halluzinations-Bremse, automatisierte Evaluation.
 
 ## Warum (RBAC in Aktion)
@@ -177,4 +177,4 @@ Das RBAC-Recht wird ueber die **Modell-ID** gewaehlt (`rag-gate-all` = nur oeffe
 
 ## Entwicklung & Provenienz
 
-Dieses Projekt wurde aus Sicherheitsgründen zunächst in einer isolierten lokalen Umgebung entwickelt. Das öffentliche Repository startet mit einem bereinigten Snapshot; es enthält nicht die ursprüngliche private Commit-Historie. Die Weiterentwicklung erfolgt inkrementell in diesem Repository - mit öffentlicher CI, signierten Commits und Release-Tags. Alle Secrets und umgebungsspezifischen Daten wurden vor der Veröffentlichung entfernt.
+Dieses Projekt wurde aus Sicherheitsgründen zunächst in einer isolierten lokalen Umgebung entwickelt. Das öffentliche Repository startet mit einem bereinigten Snapshot; es enthält nicht die ursprüngliche private Commit-Historie. Die Weiterentwicklung erfolgt inkrementell in diesem Repository - mit öffentlicher CI, und Release-Tags. Alle Secrets und umgebungsspezifischen Daten wurden vor der Veröffentlichung entfernt.
