@@ -45,9 +45,3 @@ jobs:
           ollama pull qwen2.5:3b
       - name: Run evidence test suite (payload-scrubbed output)
         run: python run_tests.py
-      - name: Upload full test log (artifact)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pytest-full-log
-          path: pytest_run.log

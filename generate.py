@@ -37,16 +37,25 @@ def _redact(text: str) -> str:
     return _MARKER_RE.sub("[REDACTED]", text)
 
 
+def _norm(name: str) -> str:
+    """Normalisiert Dateinamen fuer den Zitat-Vergleich: Basename, Kleinschreibung,
+    ohne Trennzeichen. Das Modell zitiert mal gross/klein, mal mit Pfad-Praefix
+    ('Mitglieder/x.md') oder ohne Unterstrich ('netzwerktechnik.pdf'). Ein
+    fabriziertes Zitat matcht damit weiterhin nicht."""
+    base = os.path.basename(name).lower()
+    return re.sub(r"[^a-z0-9]", "", base)
+
+
 def check_grounded(answer: str, sources: list[str]) -> dict[str, object]:
     """Prueft, ob jede zitierte Quelle tatsaechlich unter den abgerufenen Chunks existiert.
 
     Faengt unbelegte/fabrizierte Zitate ab (z. B. durch Manipulation).
     """
-    allowed = {os.path.basename(s) for s in sources}
+    allowed = {_norm(s) for s in sources}
     raw = [c.split(" (")[0].strip() for c in re.findall(r"\[([^\]]+)\]", answer)]
     # Nur dateinamenartige Klammern sind Quellenzitate (nicht [IP]/[Wert]/[Zahl] etc.).
     cites = [c for c in raw if re.search(r"\.[A-Za-z]{2,5}$", c)]
-    unknown = [c for c in cites if c not in allowed]
+    unknown = [c for c in cites if _norm(c) not in allowed]
     return {"citations": cites, "unknown": unknown, "grounded": len(unknown) == 0}
 
 
