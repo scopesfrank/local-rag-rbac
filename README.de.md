@@ -4,6 +4,10 @@
 
 [![CI](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml/badge.svg)](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml)
 
+> **Status: lauffähige Referenzimplementierung.** Eigenständig und lokal lauffähig (keine Cloud);
+> ein Referenz-Build - z. B. ist die IAM-Integration ein Prototyp - **kein gehärtetes
+> Produktiv-Deployment**.
+
 Evidenzprojekt: vier Stufen, wie im Trainingsplan beschrieben. Alles läuft **lokal** (keine Cloud) - Datenhoheit, Rechtefilter,
 Halluzinations-Bremse, automatisierte Evaluation.
 

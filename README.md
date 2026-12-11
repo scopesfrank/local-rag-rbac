@@ -4,6 +4,10 @@
 
 [![CI](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml/badge.svg)](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml)
 
+> **Status: working reference implementation.** Self-contained and runnable locally (no cloud); a
+> reference build - e.g. the IAM integration is a prototype - **not a hardened production
+> deployment**.
+
 Evidence project: four stages, as described in the training plan. Everything runs **locally** (no cloud) - data sovereignty, an access filter,
 a hallucination brake, and automated evaluation.
 
