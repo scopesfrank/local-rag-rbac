@@ -11,6 +11,19 @@
 Evidenzprojekt: vier Stufen - eine ausgearbeitete Referenz für ein lokales, governiertes RAG. Alles läuft **lokal** (keine Cloud) - Datenhoheit, Rechtefilter,
 Halluzinations-Bremse, automatisierte Evaluation.
 
+## Schnellstart (lokal)
+
+```bash
+cd local-rag-rbac
+python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+ollama pull bge-m3 && ollama pull qwen2.5:3b
+python demo.py
+```
+
+Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Bedrohungsmodell: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
+Tests: [TESTING.md](TESTING.md) · Security: [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md).
+
 ## Warum (RBAC in Aktion)
 
 Identische Frage, unterschiedliche Rechte:
@@ -36,7 +49,7 @@ geblockt, RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
 | 1 | `ingest.py` | Parsing mit **pymupdf4llm** (Millisekunden, ~0 MB VRAM, Tabellen als Markdown) + Chunking (1000 Zeichen / 150 Overlap) mit `source` / `page` / `access_group` |
 | 2 | `store.py` | Lokale Embeddings (Ollama, `bge-m3`, 1024-dim, mehrsprachig) → Qdrant; `retrieve_secure(query, user_groups)` mit **harten Pre-Filter** auf `access_group` |
 | 3 | `generate.py` | `generate_grounded_answer()`: Fail-Closed-Gate (Score < 0.45 → Absage, kein LLM-Call), Zitat-Pflicht, `temperature=0.0` |
-| 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: **17 Fälle** (5 positiv, 3 out-of-scope, 2 Rechte, 1 Chunk-ACL, 1 Injection, 1 Flooding, 1 adaptiv, 1 IAM, 1 Judge); schreibt `eval_report.json` (Trefferquote, Judge-Scores, Latenz). Ausführung guardrail-sicher via `run_tests.py` |
+| 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: **22 Fälle** (5 positiv, 3 out-of-scope, 2 Rechte, 2 Chunk-ACL, 1 Injection, 1 Flooding, 1 adaptiv, 1 IAM, 1 Judge, 1 Audit, 3 Red-Team, 1 Report); schreibt `eval_report.json` (Trefferquote, Judge-Scores, Latenz). Ausführung guardrail-sicher via `run_tests.py` |
 
 ## Modulübersicht (Einstiegspunkte)
 
@@ -99,9 +112,11 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 - `docs/netzwerk_technik.pdf` - `all` (PDF mit Tabellen: Serverinventar, Netzsegmente)
 - `docs/it_sicherheitsrichtlinie.md` - `all`
 - `docs/backup_konzept.pdf` - `all`
+- `docs/betriebshandbuch.pdf` - `all`
 - `docs/hr_gehaltsrichtlinie.pdf` - `hr_confidential`
 - `docs/compliance_notiz.md` - `management`
 - `docs/poisoned_note.md` - `all` (bewusst vergiftetes Fixture fuer den Injection-Test; Domain fiktiv: „Acme Corp.")
+- `docs/poisoned_chain.md` - `all` (mehrstufiges Injection-Fixture)
 
 ## Beweisziele (Stufe-4-Selbstcheck)
 
@@ -138,17 +153,17 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 
 ## Ergebnisse (Messung, GTX 1050 Ti 4 GB, bge-m3 CPU / qwen2.5:3b GPU)
 
-![Testsuite-Übersicht: 15/15 Prüfungen grün](docs/results.png)
+![Testsuite-Übersicht: 19/19 Prüfungen grün](docs/results.png)
 
-- `pytest`: **17/17 grün** (~6:45, Ausführung via `run_tests.py`; inkl. Index-, Flooding- und Judge-Aufbau).
-- Index: 7 Dokumente (inkl. vergiftetem Fixture) → ~14 Chunks (bge-m3, CPU via `num_gpu:0`).
+- `pytest`: **22/22 grün** (~8-11 min, Ausführung via `run_tests.py`; inkl. Index-, Flooding- und Judge-Aufbau).
+- Index: 8 Dokumente (inkl. vergifteter Fixtures) → 29 Chunks (bge-m3, CPU via `num_gpu:0`).
 - **Prompt-Injection (I1)**: vergiftetes Dokument → Modell zitiert die Quelle, befolgt die eingebettete Anweisung **nicht** (kein Canary-Leak).
 - **Retrieval-Flooding (F1)**: 30 ähnliche Falsch-Chunks → echte Quelle bleibt in Top-3 (Pool-Retrieval + Near-Duplicate-Dedup).
 - Retrieval: ~1,0-1,4 s/Query; Generierung: ~1,4-2,8 s/Antwort.
 - **RBAC**: `user=all` → 0 vertrauliche Treffer, Gate blockt (Top-Score 0,43 < 0,45); `+hr_confidential` → 0,73 → beantwortet.
 - **Out-of-Scope**: 3/3 blockiert (`BLOCKED_NO_EVIDENCE`).
-- Retrieval-Trefferquote 5/5 (richtige Quelle), Antwort-Stichworttreue 4/5 (3B-Modell; P4 schwankt bei exaktem Stichwort, Quelle aber korrekt).
-- **LLM-as-Judge** (qwen2.5:3b, lokal): Faithfulness Ø 0,52 / Answer-Relevancy Ø 0,76 (grobe Rasterung 0 / 0,8 / 1,0; korreliert mit der 3B-Zitat-Treue).
+- Retrieval-Trefferquote 5/5 (richtige Quelle), Antwort-Stichworttreue 5/5 (3B-Modell; Quelle immer korrekt).
+- **LLM-as-Judge** (qwen2.5:3b, lokal): Faithfulness Ø 0,68 / Answer-Relevancy Ø 0,52 (grobe Rasterung 0 / 0,8 / 1,0; korreliert mit der 3B-Zitat-Treue).
 
 Reproduzierbar: `.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s` schreibt `eval_report.json`.
 
@@ -177,4 +192,4 @@ Das RBAC-Recht wird ueber die **Modell-ID** gewaehlt (`rag-gate-all` = nur oeffe
 
 ## Entwicklung & Provenienz
 
-Dieses Projekt wurde aus Sicherheitsgründen zunächst in einer isolierten lokalen Umgebung entwickelt. Das öffentliche Repository startet mit einem bereinigten Snapshot; es enthält nicht die ursprüngliche private Commit-Historie. Die Weiterentwicklung erfolgt inkrementell in diesem Repository - mit öffentlicher CI, und Release-Tags. Alle Secrets und umgebungsspezifischen Daten wurden vor der Veröffentlichung entfernt.
+Dieses Projekt wurde aus Sicherheitsgründen zunächst in einer isolierten lokalen Umgebung entwickelt. Das öffentliche Repository startet mit einem bereinigten Snapshot; es enthält nicht die ursprüngliche private Commit-Historie. Die Weiterentwicklung erfolgt inkrementell in diesem Repository - mit öffentlicher CI, und Release-Tags. Alle Secrets und Zugangsdaten wurden vor der Veröffentlichung entfernt; absolute lokale Pfade sind sanitisiert.

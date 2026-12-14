@@ -145,7 +145,7 @@ def main() -> None:
   footer {{ color:var(--mut); font-size:11px; margin-top:14px; }}
 </style></head><body>
   <header><h1>local-rag-rbac - Testsuite</h1><span class="score">{passed}/{total} Pr&#252;fungen gr&#252;n</span></header>
-  <div class="sub">pytest: 17/17 gr&#252;n &middot; pymupdf4llm &middot; bge-m3 (CPU) &middot; qwen2.5:3b (GPU) &middot; Qdrant &middot; RBAC-Pre-Filter &middot; Fail-Closed-Gate</div>
+  <div class="sub">pytest: 22/22 gr&#252;n &middot; pymupdf4llm &middot; bge-m3 (CPU) &middot; qwen2.5:3b (GPU) &middot; Qdrant &middot; RBAC-Pre-Filter &middot; Fail-Closed-Gate</div>
   {''.join(cards)}
   <footer>Lauf: {time.strftime('%Y-%m-%d %H:%M')} · reproduzierbar via <code>run_tests.py</code></footer>
 </body></html>"""

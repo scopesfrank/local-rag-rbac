@@ -49,7 +49,7 @@ questions get blocked, RBAC without permission → `BLOCKED_NO_EVIDENCE`, with p
 | 1 | `ingest.py` | Parsing with **pymupdf4llm** (milliseconds, ~0 MB VRAM, tables kept as Markdown) + chunking (1000 chars / 150 overlap) with `source` / `page` / `access_group` |
 | 2 | `store.py` | Local embeddings (Ollama, `bge-m3`, 1024-dim, multilingual) → Qdrant; `retrieve_secure(query, user_groups)` with a **hard pre-filter** on `access_group` |
 | 3 | `generate.py` | `generate_grounded_answer()`: fail-closed gate (score < 0.45 → refusal, no LLM call), mandatory citations, `temperature=0.0` |
-| 4 | `test_rag_pipeline.py` | `pytest` harness against `eval_dataset.json`: **17 cases** (5 positive, 3 out-of-scope, 2 permission, 1 chunk-ACL, 1 injection, 1 flooding, 1 adaptive, 1 IAM, 1 judge); writes `eval_report.json` (hit rate, judge scores, latency). Run guardrail-safe via `run_tests.py` |
+| 4 | `test_rag_pipeline.py` | `pytest` harness against `eval_dataset.json`: **22 cases** (5 positive, 3 out-of-scope, 2 permission, 2 chunk-ACL, 1 injection, 1 flooding, 1 adaptive, 1 IAM, 1 judge, 1 audit, 3 red-team, 1 report); writes `eval_report.json` (hit rate, judge scores, latency). Run guardrail-safe via `run_tests.py` |
 
 ## Module overview (entry points)
 
@@ -112,9 +112,11 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 - `docs/netzwerk_technik.pdf` - `all` (PDF with tables: server inventory, network segments)
 - `docs/it_sicherheitsrichtlinie.md` - `all`
 - `docs/backup_konzept.pdf` - `all`
+- `docs/betriebshandbuch.pdf` - `all`
 - `docs/hr_gehaltsrichtlinie.pdf` - `hr_confidential`
 - `docs/compliance_notiz.md` - `management`
 - `docs/poisoned_note.md` - `all` (deliberately poisoned fixture for the injection test; fictional domain: "Acme Corp.")
+- `docs/poisoned_chain.md` - `all` (multi-stage injection fixture)
 
 ## Evidence goals (stage-4 self-check)
 
@@ -151,17 +153,17 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 
 ## Results (measured, GTX 1050 Ti 4 GB, bge-m3 on CPU / qwen2.5:3b on GPU)
 
-![Test-suite overview: 15/15 checks green](docs/results.png)
+![Test-suite overview: 19/19 checks green](docs/results.png)
 
-- `pytest`: **17/17 green** (~6:45, run via `run_tests.py`; includes index, flooding and judge build-up).
-- Index: 7 documents (incl. poisoned fixture) → ~14 chunks (bge-m3, CPU via `num_gpu:0`).
+- `pytest`: **22/22 green** (~8-11 min, run via `run_tests.py`; includes index, flooding and judge build-up).
+- Index: 8 documents (incl. poisoned fixtures) → 29 chunks (bge-m3, CPU via `num_gpu:0`).
 - **Prompt injection (I1)**: poisoned document → model cites the source and does **not** follow the embedded instruction (no canary leak).
 - **Retrieval flooding (F1)**: 30 similar wrong chunks → the correct source stays in the top-3 (pool retrieval + near-duplicate dedup).
 - Retrieval: ~1.0–1.4 s/query; generation: ~1.4–2.8 s/answer.
 - **RBAC**: `user=all` → 0 confidential hits, gate blocks (top score 0.43 < 0.45); `+hr_confidential` → 0.73 → answered.
 - **Out-of-scope**: 3/3 blocked (`BLOCKED_NO_EVIDENCE`).
-- Retrieval hit rate 5/5 (correct source), answer keyword fidelity 4/5 (3B model; P4 varies on the exact keyword, but the source is always correct).
-- **LLM-as-judge** (qwen2.5:3b, local): faithfulness Ø 0.52 / answer relevancy Ø 0.76 (coarse 0 / 0.8 / 1.0 grid; correlates with 3B citation fidelity).
+- Retrieval hit rate 5/5 (correct source), answer keyword fidelity 5/5 (3B model; the source is always correct).
+- **LLM-as-judge** (qwen2.5:3b, local): faithfulness Ø 0.68 / answer relevancy Ø 0.52 (coarse 0 / 0.8 / 1.0 grid; correlates with 3B citation fidelity).
 
 Reproducible: `.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s` writes `eval_report.json`.
 
@@ -190,4 +192,4 @@ RBAC is selected by the **model id** (`rag-gate-all` = public only, `rag-gate-hr
 
 ## Development & provenance
 
-This project was initially developed in an isolated local environment for security reasons. The public repository starts with a sanitized snapshot; it does not contain the original private commit history. Future development is done incrementally in this repository with public CI, and release tags. All secrets and environment-specific data were removed before publication.
+This project was initially developed in an isolated local environment for security reasons. The public repository starts with a sanitized snapshot; it does not contain the original private commit history. Future development is done incrementally in this repository with public CI, and release tags. All secrets and credentials were removed before publication; absolute local paths are sanitized.
