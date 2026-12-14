@@ -39,7 +39,7 @@ cd local-rag-rbac
 ollama pull bge-m3
 ollama pull qwen2.5:3b
 
-# Tests: 13 Faelle (5 positiv, 3 out-of-scope, 2 RBAC, 1 Prompt-Injection, 1 Retrieval-Flooding)
+# Tests: 22 Faelle (5 positiv, 3 out-of-scope, 2 RBAC, 2 Chunk-ACL, 1 Prompt-Injection, 1 Flooding, 1 adaptiv, 1 IAM, 1 Judge, 1 Audit, 3 Red-Team, 1 Report)
 .venv/Scripts/python -m pytest test_rag_pipeline.py -v -s
 
 # Demo neu rendern (echte Ausgabe) + im Browser oeffnen
@@ -47,7 +47,7 @@ ollama pull qwen2.5:3b
 start docs/demo.html            # fertiges Bild: docs/demo.png
 ```
 
-Erwartung: pytest 13/13 grün (~7 min inkl. Index-/Flooding-Aufbau); RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
+Erwartung: pytest 22/22 grün (~7-11 min inkl. Index-/Flooding-Aufbau); RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
 
 ## C) READMEs (DE + EN)
 
