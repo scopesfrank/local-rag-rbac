@@ -22,4 +22,4 @@ Focus: the confidentiality guarantee (RBAC) and the trustworthiness of answers (
 
 - The ACL marker is a prototype; production must ingest the real source ACL (SharePoint/Confluence).
 - IAM is a mock LDAP prototype; a real LDAP/AD or Keycloak integration is pending.
-- Attack hardening is baseline; evaluation against **adaptive** attackers is future work.
+- Attack hardening is baseline; a baseline adaptive test exists in the suite, deeper evaluation against **adaptive** attackers is future work.

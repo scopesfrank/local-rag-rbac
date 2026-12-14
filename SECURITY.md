@@ -19,5 +19,6 @@ Please report suspected vulnerabilities **privately** - do not open a public iss
 
 - The ACL marker (`[VERTRAULICH]`) is a prototype; production should ingest the source ACL.
 - The IAM mapping is a mock LDAP prototype (see `iam.py`).
-- Attack hardening is at a baseline (prompt hardening, marker redaction, dedup); adaptive
-  attacks are not yet evaluated. See the README "Known limitations" section.
+- Attack hardening is at a baseline (prompt hardening, marker redaction, dedup); a baseline
+  adaptive test runs in the suite, deeper adaptive evaluation is future work. See the README
+  "Known limitations" section.
