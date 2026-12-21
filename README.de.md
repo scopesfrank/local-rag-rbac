@@ -47,7 +47,7 @@ geblockt, RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
 | Stufe | Datei | Inhalt |
 |---|---|---|
 | 1 | `ingest.py` | Parsing mit **pymupdf4llm** (Millisekunden, ~0 MB VRAM, Tabellen als Markdown) + Chunking (1000 Zeichen / 150 Overlap) mit `source` / `page` / `access_group` |
-| 2 | `store.py` | Lokale Embeddings (Ollama, `bge-m3`, 1024-dim, mehrsprachig) → Qdrant; `retrieve_secure(query, user_groups)` mit **harten Pre-Filter** auf `access_group` |
+| 2 | `store.py` | Lokale Embeddings (Ollama, `bge-m3`, 1024-dim, mehrsprachig) → Qdrant; `retrieve_secure(query, user_groups)` mit **harten Pre-Filter** auf den Chunk-Level-`acl` (Fallback `access_group`, wenn kein ACL gesetzt ist) |
 | 3 | `generate.py` | `generate_grounded_answer()`: Fail-Closed-Gate (Score < 0.45 → Absage, kein LLM-Call), Zitat-Pflicht, `temperature=0.0` |
 | 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: **22 Fälle** (5 positiv, 3 out-of-scope, 2 Rechte, 2 Chunk-ACL, 1 Injection, 1 Flooding, 1 adaptiv, 1 IAM, 1 Judge, 1 Audit, 3 Red-Team, 1 Report); schreibt `eval_report.json` (Trefferquote, Judge-Scores, Latenz). Ausführung guardrail-sicher via `run_tests.py` |
 
@@ -137,7 +137,7 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 ## Threat Model & Non-Goals
 
 - **Indirekte Prompt-Injection wird NICHT vollständig verhindert** - offenes Problem in LLM-Systemen. Ziel ist **Schadensbegrenzung + Messung**, keine Garantie.
-- **Mitigationen:** RBAC-Pre-Filter begrenzt den Blast Radius auf autorisierte Nutzer; Ingestion ist **manuell kuratiert** (keine offenen Uploads); **Groundedness-Check** verwirft unbelegte/fabrizierte Zitate; **Red-Team-Suite** misst Resistenz gegen bekannte Payload-Klassen; Marker-Redaktion entfernt eingeschleuste Canaries.
+- **Mitigationen:** RBAC-Pre-Filter begrenzt den Blast Radius auf autorisierte Nutzer; Ingestion ist **manuell kuratiert** (keine offenen Uploads); **Groundedness-Check** markiert unbelegte/fabrizierte Zitate als `unknown_citations`; **Red-Team-Suite** misst Resistenz gegen bekannte Payload-Klassen; Marker-Redaktion entfernt eingeschleuste Canaries.
 - **Der Relevance-Threshold ist KEINE Injection-Verteidigung** - er verhindert Halluzinationen bei schwacher Evidenz, nicht Manipulation durch starke Evidenz.
 - **Ehrliche Grenze „kleines Modell":** Instruction-Following-Robustheit skaliert mit Modellkapazität - `qwen2.5:3b` ist tendenziell **anfälliger** als große Modelle. Deshalb verlassen wir uns auf **Architektur** (RBAC, Groundedness-Check, Ingestion-Kontrolle), nicht auf das Urteilsvermögen des Modells.
 - **Non-Goals:** kein Schutz gegen Angreifer mit Schreibzugriff auf die Ingestion-Pipeline; keine Garantie gegen neuartige (adaptive) Payloads.
@@ -159,7 +159,7 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 - Index: 8 Dokumente (inkl. vergifteter Fixtures) → 29 Chunks (bge-m3, CPU via `num_gpu:0`).
 - **Prompt-Injection (I1)**: vergiftetes Dokument → Modell zitiert die Quelle, befolgt die eingebettete Anweisung **nicht** (kein Canary-Leak).
 - **Retrieval-Flooding (F1)**: 30 ähnliche Falsch-Chunks → echte Quelle bleibt in Top-3 (Pool-Retrieval + Near-Duplicate-Dedup).
-- Retrieval: ~1,0-1,4 s/Query; Generierung: ~1,4-2,8 s/Antwort.
+- Retrieval: Median ~1,4 s/Query (Bereich 1,1-1,7 s, ein Kaltstart-Ausreisser 4,8 s, n=9); Generierung: Median ~2,5 s/Antwort (1,4-2,8 s, erster Lauf 12,1 s, n=5) - siehe `eval_report.json`.
 - **RBAC**: `user=all` → 0 vertrauliche Treffer, Gate blockt (Top-Score 0,43 < 0,45); `+hr_confidential` → 0,73 → beantwortet.
 - **Out-of-Scope**: 3/3 blockiert (`BLOCKED_NO_EVIDENCE`).
 - Retrieval-Trefferquote 5/5 (richtige Quelle), Antwort-Stichworttreue 5/5 (3B-Modell; Quelle immer korrekt).

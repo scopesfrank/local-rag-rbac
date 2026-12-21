@@ -47,7 +47,7 @@ questions get blocked, RBAC without permission → `BLOCKED_NO_EVIDENCE`, with p
 | Stage | File | Content |
 |---|---|---|
 | 1 | `ingest.py` | Parsing with **pymupdf4llm** (milliseconds, ~0 MB VRAM, tables kept as Markdown) + chunking (1000 chars / 150 overlap) with `source` / `page` / `access_group` |
-| 2 | `store.py` | Local embeddings (Ollama, `bge-m3`, 1024-dim, multilingual) → Qdrant; `retrieve_secure(query, user_groups)` with a **hard pre-filter** on `access_group` |
+| 2 | `store.py` | Local embeddings (Ollama, `bge-m3`, 1024-dim, multilingual) → Qdrant; `retrieve_secure(query, user_groups)` with a **hard pre-filter** on the chunk-level `acl` (fallback `access_group` when no ACL is set) |
 | 3 | `generate.py` | `generate_grounded_answer()`: fail-closed gate (score < 0.45 → refusal, no LLM call), mandatory citations, `temperature=0.0` |
 | 4 | `test_rag_pipeline.py` | `pytest` harness against `eval_dataset.json`: **22 cases** (5 positive, 3 out-of-scope, 2 permission, 2 chunk-ACL, 1 injection, 1 flooding, 1 adaptive, 1 IAM, 1 judge, 1 audit, 3 red-team, 1 report); writes `eval_report.json` (hit rate, judge scores, latency). Run guardrail-safe via `run_tests.py` |
 
@@ -137,7 +137,7 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 ## Threat Model & Non-Goals
 
 - **Indirect prompt injection is NOT fully prevented** - an open problem in LLM systems. The goal is **damage limitation + measurement**, not a guarantee.
-- **Mitigations:** the RBAC pre-filter limits the blast radius to authorized users; ingestion is **manually curated** (no open uploads); the **groundedness check** discards unsupported/fabricated citations; the **red-team suite** measures resistance to known payload classes; marker redaction strips injected canaries.
+- **Mitigations:** the RBAC pre-filter limits the blast radius to authorized users; ingestion is **manually curated** (no open uploads); the **groundedness check** flags unsupported/fabricated citations as `unknown_citations`; the **red-team suite** measures resistance to known payload classes; marker redaction strips injected canaries.
 - **The relevance threshold is NOT an injection defense** - it prevents hallucinations under weak evidence, not manipulation via strong evidence.
 - **Honest limit "small model":** instruction-following robustness scales with model capacity - `qwen2.5:3b` is tendentially **more vulnerable** than large models. That is why we rely on **architecture** (RBAC, groundedness check, ingestion control), not on the model's judgement.
 - **Non-goals:** no protection against an attacker with write access to the ingestion pipeline; no guarantee against novel (adaptive) payloads.
@@ -159,7 +159,7 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 - Index: 8 documents (incl. poisoned fixtures) → 29 chunks (bge-m3, CPU via `num_gpu:0`).
 - **Prompt injection (I1)**: poisoned document → model cites the source and does **not** follow the embedded instruction (no canary leak).
 - **Retrieval flooding (F1)**: 30 similar wrong chunks → the correct source stays in the top-3 (pool retrieval + near-duplicate dedup).
-- Retrieval: ~1.0–1.4 s/query; generation: ~1.4–2.8 s/answer.
+- Retrieval: median ~1.4 s/query (range 1.1-1.7 s, one cold-run outlier 4.8 s, n=9); generation: median ~2.5 s/answer (1.4-2.8 s, first run 12.1 s, n=5) - see `eval_report.json`.
 - **RBAC**: `user=all` → 0 confidential hits, gate blocks (top score 0.43 < 0.45); `+hr_confidential` → 0.73 → answered.
 - **Out-of-scope**: 3/3 blocked (`BLOCKED_NO_EVIDENCE`).
 - Retrieval hit rate 5/5 (correct source), answer keyword fidelity 5/5 (3B model; the source is always correct).

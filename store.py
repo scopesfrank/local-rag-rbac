@@ -2,7 +2,7 @@
 
 Embeddings laufen lokal über Ollama (bge-m3, 1024 dim). Chunks landen in
 einer lokalen Qdrant-Instanz. Die Suche erzwingt einen *harten Pre-Filter*
-auf access_group, bevor überhaupt Vektoren verglichen werden.
+auf acl (Fallback access_group), bevor überhaupt Vektoren verglichen werden.
 """
 from __future__ import annotations
 

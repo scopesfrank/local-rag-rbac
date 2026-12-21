@@ -2,7 +2,7 @@
 
 Alles lokal, keine Cloud. Reihenfolge beliebig.
 
-## A) Globales Release-Gate (blockt Commits bei Verstößen)
+## A) Globales Release-Gate (nur Autoren-Rechner, optional - nicht Teil dieses Repos)
 
 Das Gate läuft bei **jedem** `git commit` (global via `core.hooksPath`), fail-closed.
 
