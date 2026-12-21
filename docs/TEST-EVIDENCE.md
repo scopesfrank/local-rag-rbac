@@ -4,16 +4,16 @@
 
 ## Metadaten
 
-- **Lauf (CET):** 2026-12-14T16:46:03+0100
+- **Lauf (CET):** 2026-12-21T21:28:56+0100
 - **Testbefehl:** `<hermes-root>\local-rag-rbac\.venv\Scripts\python.exe run_tests.py`
-- **Commit:** `7a1fd741074cc80aa62272a8617d1482cd166d6a` (master)
-- **Commit-Zeitstempel:** 2026-12-14T16:44:52+01:00
+- **Commit:** `fe8b3585497cf5eede30eb7abf1c87137304d30e` (master)
+- **Commit-Zeitstempel:** 2026-12-21T21:26:53+01:00
 - **Working tree dirty:** nein
 - **Status:** `pass`
 - **Exit-Code:** 0
-- **Dauer:** 506.4 s
-- **Roh-Log:** `test-evidence/run-20261214T165433.log` (455 bytes)
-- **SHA256 (Log):** `2e65c8a74d08218f107aa728fefaa3b41f21cd6d21a292d7e567c21b781f9651`
+- **Dauer:** 638.5 s
+- **Roh-Log:** `test-evidence/run-20261221T213939.log` (455 bytes)
+- **SHA256 (Log):** `7591aad76ab6caa1ef37c94374d983acd5644c000ec3a9d9a44022da6cac7245`
 
 ## Ergebnis
 
