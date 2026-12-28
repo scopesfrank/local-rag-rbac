@@ -39,15 +39,27 @@ cd local-rag-rbac
 ollama pull bge-m3
 ollama pull qwen2.5:3b
 
-# Tests: 22 Faelle (5 positiv, 3 out-of-scope, 2 RBAC, 2 Chunk-ACL, 1 Prompt-Injection, 1 Flooding, 1 adaptiv, 1 IAM, 1 Judge, 1 Audit, 3 Red-Team, 1 Report)
+# Tests: 42 Faelle (5 positiv, 3 out-of-scope, 2 RBAC, 2 Chunk-ACL, 4 Quell-ACL, 1 Prompt-Injection, 1 Flooding, 1 adaptiv, 5 IAM, 1 Mandant, 1 Judge, 1 Audit, 6 Red-Team, 4 Modell-Konfiguration, 4 Hardening, 1 Report)
 .venv/Scripts/python -m pytest test_rag_pipeline.py -v -s
+
+# Schneller Quell-ACL-/Sidecar-Lauf ohne Ollama
+.venv/Scripts/python -m pytest test_rag_pipeline.py -q -k "acl_source or sidecar"
+
+# Modell-/Kontext-/GPU-Konfiguration (ohne Ollama, ohne Netz)
+.venv/Scripts/python -m pytest test_rag_pipeline.py -q -k "model_config"
+
+# IAM (LDAP-Escaping, Fake-Connection, fehlendes ldap3, Auth-Audit) + Tenant-Isolation (ohne Ollama, ohne Netz)
+.venv/Scripts/python -m pytest test_rag_pipeline.py -q -k "iam or tenant"
+
+# Hardening (Sanitizing, Injection-Heuristik, Anomalie-Audit, obfuskierte Canary; ohne Ollama, ohne Netz)
+.venv/Scripts/python -m pytest test_rag_pipeline.py -q -k "hardening"
 
 # Demo neu rendern (echte Ausgabe) + im Browser oeffnen
 .venv/Scripts/python demo.py
 start docs/demo.html            # fertiges Bild: docs/demo.png
 ```
 
-Erwartung: pytest 22/22 grün (~7-11 min inkl. Index-/Flooding-Aufbau); RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
+Erwartung: 42 Faelle gesammelt; voller Lauf 42 passed in 708.95s (~11:48) inkl. Index-/Flooding-Aufbau; `-k hardening` 4 passed ohne Ollama belegt. Die uebrigen neuen Testgruppen (`acl_source or sidecar`, `model_config`, `iam or tenant`) sind ebenfalls ohne Ollama aufgebaut (Ollama-Aufrufe gemockt), aber nicht einzeln protokolliert. RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
 
 ## C) READMEs (DE + EN)
 

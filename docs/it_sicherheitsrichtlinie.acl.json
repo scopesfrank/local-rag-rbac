@@ -1,5 +1,12 @@
 {
-  "sections": [
-    {"match": "Notfall", "group": "management"}
+  "source": "confluence",
+  "items": [
+    {
+      "doc": "it_sicherheitsrichtlinie.md",
+      "restrictions": {"restrictions": {}},
+      "sections": [
+        {"match": "Notfall", "group": "management"}
+      ]
+    }
   ]
 }

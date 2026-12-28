@@ -1,7 +1,7 @@
-"""IAM-Prototyp: Nutzergruppen aus LDAP/AD/Keycloak -> access_group-Mapping.
+"""IAM-Anbindung: Nutzergruppen aus LDAP/AD/Keycloak -> access_group-Mapping.
 
-Zeigt, wie die ``user_groups`` aus einem echten Verzeichnis kommen, statt vom
-Aufrufer uebergeben zu werden. Produktiv:
+Liefert die ``user_groups`` aus einem Verzeichnis, statt sie vom Aufrufer
+uebernehmen zu muessen. Unterstuetzte Wege:
 - LDAP/AD: ``ldap3``-Bind + ``search`` auf ``memberOf`` (bzw. gruppen-seitig ``member``).
 - Keycloak/OIDC: ``groups``-Claim aus dem Access-/ID-Token des SSO-Logins.
 
@@ -9,6 +9,12 @@ Die Verzeichnis-Gruppen werden ueber ``ROLE_TO_ACCESS_GROUP`` auf die internen
 Access-Groups der RAG-Pipeline abgebildet. ``all`` ist immer enthalten.
 """
 from __future__ import annotations
+
+import re
+from typing import Any, Callable
+
+# LDAP-Attributnamen (Konfiguration, keine Nutzereingabe) - nur einfache Bezeichner.
+_ATTR_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
 
 # Verzeichnis-Gruppe (DN bzw. Keycloak-Gruppenpfad) -> interne access_group
 ROLE_TO_ACCESS_GROUP: dict[str, str] = {
@@ -21,6 +27,29 @@ ROLE_TO_ACCESS_GROUP: dict[str, str] = {
     "/hr": "hr_confidential",
     "/management": "management",
 }
+
+
+def _ldap_escape(value: str) -> str:
+    """Escaped die fuenf reservierten Zeichen nach RFC 4515 (keine LDAP-Injection).
+
+    Reserviert sind ``\\``, ``*``, ``(``, ``)`` und NUL; Nicht-ASCII- und
+    Steuerzeichen bleiben unveraendert.
+    """
+    out: list[str] = []
+    for ch in value:
+        if ch == "\\":
+            out.append("\\5c")
+        elif ch == "*":
+            out.append("\\2a")
+        elif ch == "(":
+            out.append("\\28")
+        elif ch == ")":
+            out.append("\\29")
+        elif ch == "\x00":
+            out.append("\\00")
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 class MockLDAP:
@@ -58,11 +87,19 @@ def groups_from_oidc_claims(claims: dict, claim: str = "groups") -> list[str]:
 
 
 class LdapAdapter:
-    """Produktions-Adapter-Skizze fuer LDAP/AD (memberOf-Suche).
+    """Produktions-Adapter fuer LDAP/AD (memberOf-Suche).
 
-    Ohne installiertes ``ldap3`` oder ohne ``server`` faellt der Adapter auf ein
-    lokales Verzeichnis (``directory``) zurueck - so ist er testbar und laeuft
-    im Dev-Setup ohne echten Directory-Server.
+    Connection-Protokoll fuer ``connection_factory`` (ohne ldap3/Netz testbar):
+      conn = connection_factory(server, bind_user, bind_password)
+      conn.search(base_dn, search_filter, attributes=[group_attr]) -> list[entries]
+    Jede Entry liefert die Gruppenwerte unter ``group_attr`` (Attribut oder
+    Dict-Key, einzeln als str oder als Liste von str).
+    Suchfilter: ``(<user_attr>=<escaped user>)`` mit den fuenf reservierten
+    Zeichen nach RFC 4515 escaped.
+
+    Ohne ``server`` faellt der Adapter auf ``directory`` zurueck. Mit ``server``
+    und ohne ``connection_factory`` wird ``ldap3`` importiert; fehlt es, gibt es
+    einen klaren RuntimeError. ``ldap3`` ist eine optionale Abhaengigkeit.
     """
 
     def __init__(
@@ -72,16 +109,54 @@ class LdapAdapter:
         password: str | None = None,
         base_dn: str | None = None,
         directory: dict[str, list[str]] | None = None,
+        user_attr: str = "sAMAccountName",
+        group_attr: str = "memberOf",
+        connection_factory: Callable[[str, str | None, str | None], Any] | None = None,
     ) -> None:
+        for name, value in (("user_attr", user_attr), ("group_attr", group_attr)):
+            if not isinstance(value, str) or not _ATTR_RE.fullmatch(value):
+                raise ValueError(f"LdapAdapter: invalid {name}: {value!r}")
         self.server, self.user, self.password, self.base_dn = server, user, password, base_dn
         self._dir = directory or {}
+        self.user_attr = user_attr
+        self.group_attr = group_attr
+        self.connection_factory = connection_factory
+
+    def _connect(self) -> Any:
+        if self.connection_factory is not None:
+            return self.connection_factory(self.server, self.user, self.password)
+        try:
+            import ldap3  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError(
+                "LdapAdapter: server gesetzt, aber ldap3 ist nicht installiert "
+                "(optionale Abhaengigkeit) und keine connection_factory uebergeben."
+            ) from exc
+        server = ldap3.Server(self.server)
+        return ldap3.Connection(server, self.user, self.password, auto_bind=True)
+
+    @staticmethod
+    def _entry_groups(entry: Any, group_attr: str) -> list[str]:
+        value: Any = None
+        if hasattr(entry, group_attr):
+            value = getattr(entry, group_attr)
+        elif isinstance(entry, dict):
+            value = entry.get(group_attr)
+        if value is None:
+            return []
+        if isinstance(value, (list, tuple, set)):
+            return [str(v) for v in value]
+        return [str(value)]
 
     def groups_of(self, user: str) -> list[str]:
+        if not user or not str(user).strip():
+            return []
         if self.server:
-            # Produktiv (Skizze):
-            #   import ldap3
-            #   conn = ldap3.Connection(ldap3.Server(self.server), self.user, self.password, auto_bind=True)
-            #   conn.search(self.base_dn, f"(sAMAccountName={user})", attributes=["memberOf"])
-            #   return [str(e.memberOf) for e in conn.entries]
-            raise NotImplementedError("LDAP-Bind im Prototyp nicht implementiert")
+            search_filter = f"({self.user_attr}={_ldap_escape(str(user))})"
+            conn = self._connect()
+            conn.search(self.base_dn, search_filter, attributes=[self.group_attr])
+            groups: list[str] = []
+            for entry in conn.entries or []:
+                groups.extend(self._entry_groups(entry, self.group_attr))
+            return groups
         return list(self._dir.get(user, []))

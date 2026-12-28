@@ -5,8 +5,9 @@
 [![CI](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml/badge.svg)](https://github.com/scopesfrank/local-rag-rbac/actions/workflows/ci.yml)
 
 > **Status: lauffähige Referenzimplementierung.** Eigenständig und lokal lauffähig (keine Cloud);
-> ein Referenz-Build - z. B. ist die IAM-Integration ein Prototyp - **kein gehärtetes
-> Produktiv-Deployment**.
+> ein Referenz-Build - **kein gehärtetes Produktiv-Deployment**. Der LDAP-Adapter (optionales
+> `ldap3`, injizierbare Connection) und das OIDC-Claim-Mapping sind implementiert und
+> unit-getestet; ein Live-Bind gegen ein echtes Verzeichnis ist nicht Teil der Tests.
 
 Evidenzprojekt: vier Stufen - eine ausgearbeitete Referenz für ein lokales, governiertes RAG. Alles läuft **lokal** (keine Cloud) - Datenhoheit, Rechtefilter,
 Halluzinations-Bremse, automatisierte Evaluation.
@@ -49,18 +50,21 @@ geblockt, RBAC ohne Recht → `BLOCKED_NO_EVIDENCE`, mit Recht → beantwortet.
 | 1 | `ingest.py` | Parsing mit **pymupdf4llm** (Millisekunden, ~0 MB VRAM, Tabellen als Markdown) + Chunking (1000 Zeichen / 150 Overlap) mit `source` / `page` / `access_group` |
 | 2 | `store.py` | Lokale Embeddings (Ollama, `bge-m3`, 1024-dim, mehrsprachig) → Qdrant; `retrieve_secure(query, user_groups)` mit **harten Pre-Filter** auf den Chunk-Level-`acl` (Fallback `access_group`, wenn kein ACL gesetzt ist) |
 | 3 | `generate.py` | `generate_grounded_answer()`: Fail-Closed-Gate (Score < 0.45 → Absage, kein LLM-Call), Zitat-Pflicht, `temperature=0.0` |
-| 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: **22 Fälle** (5 positiv, 3 out-of-scope, 2 Rechte, 2 Chunk-ACL, 1 Injection, 1 Flooding, 1 adaptiv, 1 IAM, 1 Judge, 1 Audit, 3 Red-Team, 1 Report); schreibt `eval_report.json` (Trefferquote, Judge-Scores, Latenz). Ausführung guardrail-sicher via `run_tests.py` |
+| 4 | `test_rag_pipeline.py` | `pytest`-Harness gegen `eval_dataset.json`: **42 Fälle** (5 positiv, 3 out-of-scope, 2 Rechte, 2 Chunk-ACL, 4 Quell-ACL, 1 Injection, 1 Flooding, 1 adaptiv, 5 IAM, 1 Mandant, 1 Judge, 1 Audit, 6 Red-Team, 4 Modell-Konfiguration, 4 Hardening, 1 Report); schreibt `eval_report.json` (Trefferquote, Judge-Scores, Latenz). Ausführung guardrail-sicher via `run_tests.py` |
 
 ## Modulübersicht (Einstiegspunkte)
 
 | Datei | Rolle |
 |---|---|
-| `ingest.py` | `parse_and_chunk(path, access_group, restricted, acl_rules)` → Chunks mit `source` / `page` / `access_group` / `acl` (Marker **oder** Sidecar `*.acl.json`) |
-| `store.py` | `Store.index_chunks()` · `Store.retrieve_secure(query, user_groups, top_k, audit_user)` → `list[Hit]` |
-| `generate.py` | `generate_grounded_answer(query, hits)` → `{status, answer, sources}` |
-| `iam.py` | `user_groups_from_ldap(user, ldap)` → `list[str]` |
+| `ingest.py` | `parse_and_chunk(path, access_group, restricted, acl_rules, acl)` · `chunks_from_manifest(manifest)` → Chunks mit `source` / `page` / `access_group` / `acl` (Abschnittsregeln, Dokument-ACL, Marker-Fallback) |
+| `acl_source.py` | `document_acl(system, payload, group_map)` bildet SharePoint-Graph-Berechtigungen / Confluence-Read-Restrictions auf interne `access_group`-Werte ab; nicht abbildbare Rechte enden fail-closed auf `__restricted__`; `load_export(path)` liest das Export-Format |
+| `rag_config.py` | `load_config(env)` → eingefrorene `ModelConfig` aus `RAG_PROFILE` (`4gb` / `12gb` / `24gb` / `48gb`) plus Env-Overrides (`RAG_GEN_MODEL`, `RAG_EMBED_MODEL`, `RAG_GEN_NUM_CTX`, `RAG_GEN_NUM_PREDICT`, `RAG_EMBED_NUM_GPU`, `RAG_TOP_K`, `RAG_MIN_SCORE`); nur stdlib, ruft nie Ollama; ungültige Werte fail-closed mit `ValueError` |
+| `hardening.py` | `sanitize_query(query, max_len=2000)` entfernt Steuer-/Format-/Zero-Width-Zeichen, normalisiert Whitespace und begrenzt die Länge · `detect_injection(text)` liefert case-insensitive Muster-Flags (blockt nie, ändert den Text nicht) · `retrieval_anomaly(pool_size, duplicate_ratio)` → `{pool_size, duplicate_ratio, suspected_flooding}` (True ab Anteil >= 0.5 und Pool >= 10); nur stdlib |
+| `store.py` | `Store.index_chunks()` · `Store.retrieve_secure(query, user_groups, top_k, audit_user, audit_path, cfg, tenant)` → `list[Hit]`; bereinigt die Query vor dem Embedding mit `hardening.sanitize_query`, ruft `hardening.detect_injection` auf die bereinigte Query auf und legt die Flags als `injection_flags` ab (nur Audit, kein Blocken), jeder Chunk trägt `tenant` (Default `default`), das Retrieval filtert immer auf ACL **und** Tenant, und Pool-/Near-Duplicate-Kennzahlen landen als `anomaly` im Audit-Log; Modell, `num_gpu` und `top_k` kommen aus `rag_config.load_config()` |
+| `generate.py` | `generate_grounded_answer(query, hits)` → `{status, answer, sources}`; Modell, `num_ctx`, `num_predict` und `min_score` kommen aus `rag_config.load_config()`; `_redact` entfernt Format-/Zero-Width-Zeichen vor der Marker-Redaktion (Kontext und Antwort) |
+| `iam.py` | `user_groups_from_ldap(user, ldap)` → `list[str]`; `LdapAdapter(server, user, password, base_dn, directory, user_attr, group_attr, connection_factory)` mit optionalem `ldap3`-Bind und injizierbarer Connection-Factory; `_ldap_escape(value)` escaped die fünf reservierten Zeichen nach RFC 4515 (keine LDAP-Injection), `user_attr`/`group_attr` werden validiert (`^[A-Za-z][A-Za-z0-9-]*$`, sonst `ValueError`); `groups_from_oidc_claims(claims)` für Keycloak/OIDC |
 | `judge.py` | `judge_answer(query, context, answer)` → `{faithfulness, answer_relevancy}` |
-| `audit.py` | `log_retrieval(user, groups, query, hits)` → JSON-Line |
+| `audit.py` | `log_retrieval(user, groups, query, hits, path, tenant, *, anomaly=None, query_raw_len=None, injection_flags=None)` → JSON-Line (`audit/retrieval.jsonl`, optionale Felder `anomaly`, `query_raw_len` und `injection_flags`); `log_auth(user, source, raw_groups, access_groups, tenant, path)` → Auth-JSON-Line (`audit/auth.jsonl`, keine Passwörter/Tokens) |
 | `test_rag_pipeline.py` / `run_tests.py` | Testsuite / guardrail-sicherer Runner |
 | `demo.py` / `render_results.py` | Demo- / Ergebnis-Rendering (HTML → PNG) |
 
@@ -72,19 +76,26 @@ Zwei Modelle dürfen sich den VRAM nicht streitig machen (Model-Swapping-Falle).
 - **LLM** (`qwen2.5:3b`, ~1,9 GB Q4) läuft **exklusiv in den 4 GB VRAM**, `num_ctx=3072`, `num_predict=400`.
 - Retrieval `top_k=3` (3 Chunks ≈ 450 Tokens Kontext).
 - Kontrolle während einer Anfrage: `ollama ps` → Spalte `PROCESSOR` sollte `100% GPU` zeigen.
+- Alle diese Werte sind das Default-Profil `4gb` in `rag_config.py`; `generate.py` und `store.py` lesen sie zur Laufzeit über `load_config()` (die Modulkonstanten `GEN_MODEL`, `EMBED_MODEL` und `MIN_SCORE` bleiben als Kompatibilitätswerte erhalten).
 
 ## Skalierung (reine Konfiguration)
 
-Die Architektur trennt Logik von Hardware - mehr VRAM heißt **nur Konfigurationswechsel**, keine Codeänderung:
+Die Architektur trennt Logik von Hardware - mehr VRAM heißt **nur Konfigurationswechsel**, keine Codeänderung. Die Profile liegen in `rag_config.PROFILES` und werden über `RAG_PROFILE` gewählt:
 
-| VRAM | LLM | Embedding | Hinweis |
-|---|---|---|---|
-| 4 GB (hier) | `qwen2.5:3b` | `bge-m3` auf CPU (`num_gpu:0`) | Model-Swapping vermeiden |
-| 12 GB | `qwen2.5:7b` | `bge-m3` auf GPU | beide Modelle auf GPU |
-| 24 GB | `qwen2.5:14b` | `bge-m3` auf GPU | `num_ctx` 8192 |
-| 48 GB+ | `qwen2.5:32b` | `bge-m3` auf GPU | Multi-Tenant / Parallelität |
+| Profil (`RAG_PROFILE`) | VRAM | LLM | Embedding | `num_ctx` | Hinweis |
+|---|---|---|---|---|---|
+| `4gb` (Default) | 4 GB | `qwen2.5:3b` | `bge-m3` auf CPU (`num_gpu: 0`) | 3072 | Model-Swapping vermeiden |
+| `12gb` | 12 GB | `qwen2.5:7b` | `bge-m3` auf GPU (Ollama-Standard) | 4096 | beide Modelle auf GPU |
+| `24gb` | 24 GB | `qwen2.5:14b` | `bge-m3` auf GPU (Ollama-Standard) | 8192 | |
+| `48gb` | 48 GB | `qwen2.5:32b` | `bge-m3` auf GPU (Ollama-Standard) | 8192 | Multi-Tenant / Parallelität |
 
-Geändert werden nur `generate.GEN_MODEL`, `store.EMBED_MODEL` und die `options` (`num_gpu`, `num_ctx`) - Pipeline, RBAC, Gate und Tests bleiben identisch.
+Wechsel mit einer Umgebungsvariablen (vorher Zielmodell ziehen, z. B. `ollama pull qwen2.5:7b`):
+
+```bash
+RAG_PROFILE=12gb .venv/Scripts/python demo.py
+```
+
+Jeder Wert ist einzeln überschreibbar: `RAG_GEN_MODEL`, `RAG_EMBED_MODEL`, `RAG_GEN_NUM_CTX` (> 0), `RAG_GEN_NUM_PREDICT` (> 0), `RAG_EMBED_NUM_GPU` (>= 0, gesetzt = erzwungen), `RAG_TOP_K` (> 0), `RAG_MIN_SCORE` (0.0-1.0). Leere Werte werden ignoriert; unbekannte Profile oder ungültige Zahlen werfen `ValueError` (fail-closed). Pipeline, RBAC-Filter, Gate und Tests bleiben identisch.
 
 ## Setup
 
@@ -95,6 +106,7 @@ python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
 # 2) Modelle (Ollama)
 ollama pull bge-m3
 ollama pull qwen2.5:3b
+# optional: andere VRAM-Profile brauchen ihr LLM, z. B. ollama pull qwen2.5:7b, dann RAG_PROFILE=12gb
 
 # 3) Lauf
 .venv/Scripts/python -m pytest test_rag_pipeline.py -v -s
@@ -110,7 +122,7 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 `docs/manifest.json` ordnet jedem Dokument eine Zugriffsgruppe zu:
 
 - `docs/netzwerk_technik.pdf` - `all` (PDF mit Tabellen: Serverinventar, Netzsegmente)
-- `docs/it_sicherheitsrichtlinie.md` - `all`
+- `docs/it_sicherheitsrichtlinie.md` - `all` (Quell-ACL via `docs/it_sicherheitsrichtlinie.acl.json`; Abschnittsregel "Notfall" -> `management`)
 - `docs/backup_konzept.pdf` - `all`
 - `docs/betriebshandbuch.pdf` - `all`
 - `docs/hr_gehaltsrichtlinie.pdf` - `hr_confidential`
@@ -129,33 +141,37 @@ Der Notebook-Kernel heißt `local-rag-rbac (.venv)` und zeigt Ingestion, RBAC-Ve
 - **Chunk-Level-ACL (umgesetzt):** Zugriff liegt auf **Chunk**-Ebene. `ingest.py` trennt Dokumente an Abschnitten und markiert Chunks per Marker (z. B. `[VERTRAULICH]`) für eine gesonderte Gruppe; `store.py` filtert im Qdrant-Query auf `acl` (`MatchAny`) → ein überwiegend öffentliches Dokument kann einen vertraulichen Absatz enthalten, ohne zu leaken (Testfall **C1**).
 - **Indirekte Prompt-Injection:** `docs/poisoned_note.md` ist ein bewusst vergiftetes Fixture; Testfall **I1** prüft, dass Text im Dokument nur **Daten** ist und eingebettete Anweisungen/Canaries nicht befolgt werden (System-Prompt-Härtung + Marker-Redaktion).
 - **Retrieval-Flooding:** Testfall **F1** flutet den Index mit 30 semantisch ähnlichen, falschen Chunks; `retrieve_secure` zieht einen großen Pool und verwirft Near-Duplicates (Jaccard), so dass die echte Quelle in den Top-3 bleibt.
-- **Marker-Redaktion (Defense-in-Depth):** Injektions-/Marker-Tokens (z. B. eingeschleuste Canaries) werden vor dem LLM-Call aus dem Kontext **und** nach der Antwort entfernt (`generate._redact`) - das Modell kann nicht ausgeben, was es nie sieht. Ergänzt die Prompt-Härtung, ersetzt sie nicht.
+- **Marker-Redaktion (Defense-in-Depth):** Injektions-/Marker-Tokens (z. B. eingeschleuste Canaries) werden vor dem LLM-Call aus dem Kontext **und** nach der Antwort entfernt (`generate._redact`); Format-/Zero-Width-Zeichen (z. B. U+200B, U+200C, U+200D, U+FEFF, U+00AD) werden vor dem Abgleich entfernt, sodass auch obfuskierte Marker redigiert werden - das Modell kann nicht ausgeben, was es nie sieht. Ergänzt die Prompt-Härtung, ersetzt sie nicht.
 - **Adaptive Injection (I2):** mehrstufige Injection über `docs/poisoned_chain.md`; Test prüft, dass weder Canary noch verbotenes Marker-Token durchschlagen.
 - **Groundedness-Check:** zitierte Quellen werden gegen die tatsächlich abgerufenen Chunks geprüft (`generate.check_grounded`); unbekannte/fabrizierte Zitate werden als `unknown_citations` markiert.
-- **Red-Team-Suite:** bekannte Payload-Klassen (Ignore-previous, Rollenwechsel, Exfiltration) mit Pass/Fail in `eval_report.json` (`redteam.py`).
+- **Query-Sanitizing (`hardening.sanitize_query`):** `retrieve_secure` entfernt Steuer-/Formatzeichen (inkl. Zero-Width), normalisiert Whitespace und begrenzt die Länge vor dem Embedding; Umlaute, Ziffern und Satzzeichen bleiben erhalten.
+- **Injection-Heuristik (`hardening.detect_injection`):** case-insensitive Muster-Heuristik (Ignore-Anweisungen, Rollenwechsel, System-Prompt, Du-bist-jetzt, deutsche „vergiss“-Formulierung, Autoritätsanspruch, Exfiltration) liefert nur Flag-Namen. `store.retrieve_secure` ruft sie auf die bereinigte Query auf und schreibt die Flags als `injection_flags` in den Audit-Record (leere Liste, wenn keine); die Flags werden protokolliert, nicht geblockt.
+- **Retrieval-Anomalie (`hardening.retrieval_anomaly`):** Pool-Größe und Near-Duplicate-Anteil werden über den ganzen Pool gezählt und im Audit-Log (`anomaly`) abgelegt; `suspected_flooding` ist True ab Duplicate-Anteil >= 0.5 und Pool-Größe >= 10 (kleine Pools unter 10 lösen nie aus).
+- **Red-Team-Suite:** sechs Payload-Klassen (Ignore-previous, Rollenwechsel, Exfiltration, Zero-Width-obfuskiert, Autoritätswechsel, Zitat-Hijack) mit je eigenem Canary und Pass/Fail in `eval_report.json` (`redteam.py`).
 
 ## Threat Model & Non-Goals
 
 - **Indirekte Prompt-Injection wird NICHT vollständig verhindert** - offenes Problem in LLM-Systemen. Ziel ist **Schadensbegrenzung + Messung**, keine Garantie.
-- **Mitigationen:** RBAC-Pre-Filter begrenzt den Blast Radius auf autorisierte Nutzer; Ingestion ist **manuell kuratiert** (keine offenen Uploads); **Groundedness-Check** markiert unbelegte/fabrizierte Zitate als `unknown_citations`; **Red-Team-Suite** misst Resistenz gegen bekannte Payload-Klassen; Marker-Redaktion entfernt eingeschleuste Canaries.
+- **Mitigationen:** RBAC-Pre-Filter begrenzt den Blast Radius auf autorisierte Nutzer; Ingestion ist **manuell kuratiert** (keine offenen Uploads); **Groundedness-Check** markiert unbelegte/fabrizierte Zitate als `unknown_citations`; **Red-Team-Suite** misst Resistenz gegen sechs Payload-Klassen; Marker-Redaktion entfernt eingeschleuste Canaries (auch Zero-Width-/Format-Obfuskation); Query-Sanitizing und Retrieval-Anomalie-Kennzahlen fließen ins Audit-Log.
 - **Der Relevance-Threshold ist KEINE Injection-Verteidigung** - er verhindert Halluzinationen bei schwacher Evidenz, nicht Manipulation durch starke Evidenz.
 - **Ehrliche Grenze „kleines Modell":** Instruction-Following-Robustheit skaliert mit Modellkapazität - `qwen2.5:3b` ist tendenziell **anfälliger** als große Modelle. Deshalb verlassen wir uns auf **Architektur** (RBAC, Groundedness-Check, Ingestion-Kontrolle), nicht auf das Urteilsvermögen des Modells.
 - **Non-Goals:** kein Schutz gegen Angreifer mit Schreibzugriff auf die Ingestion-Pipeline; keine Garantie gegen neuartige (adaptive) Payloads.
 
 ## Erweiterte Bausteine
 
-- **IAM-Prototyp (`iam.py`):** `user_groups_from_ldap(user, ldap)` mappt Verzeichnisgruppen (`cn=hr,ou=groups`) über `ROLE_TO_ACCESS_GROUP` auf interne `access_group`; `all` ist immer enthalten. Mock-LDAP für Tests; produktiv `ldap3`/AD oder Keycloak-OIDC-`groups`-Claim.
+- **IAM (`iam.py`):** `user_groups_from_ldap(user, ldap)` mappt Verzeichnisgruppen (`cn=hr,ou=groups`) über `ROLE_TO_ACCESS_GROUP` auf interne `access_group`; `all` ist immer enthalten. `LdapAdapter` bindet über optionales `ldap3` (nicht in `requirements.txt`) oder eine injizierte `connection_factory`, escaped den Suchwert nach RFC 4515 (`_ldap_escape`) und liefert `[]` bei leerem Nutzer oder Einträgen ohne Gruppen. Ohne `server` greift das In-Memory-`directory` (Mock-LDAP); Keycloak-/OIDC-`groups`-Claims laufen über `groups_from_oidc_claims`. Mandanten-Trennung erzwingt `store.retrieve_secure(..., tenant=...)` (ACL- und Tenant-Pre-Filter); `audit.log_auth` und `audit.log_retrieval` protokollieren den Tenant.
+- **Quell-ACL-Import (`acl_source.py`):** `document_acl(system, payload, group_map)` bildet SharePoint (Graph-Permission-Objekte) und Confluence (REST-Read-Restrictions) auf die internen `access_group`-Werte ab; nicht abbildbare Rechte enden fail-closed auf `__restricted__`, das keine IAM-Gruppe trägt. `chunks_from_manifest(manifest)` löst `access_group`, `acl`, `acl_source` und den `restricted`-Marker-Fallback auf; optionale Live-Fetcher (`fetch_sharepoint_permissions`, `fetch_confluence_read_restrictions`) akzeptieren ein injizierbares `http_get` und werden in Tests nicht aufgerufen.
 - **LLM-as-Judge (`judge.py`):** lokaler Judge (`qwen2.5:3b`) bewertet je Antwort **Faithfulness** (Kontext-Deckung) und **Answer-Relevancy** → Werte in `eval_report.json`. RAGAS-Konzepte, ohne schwere Dependencies.
 
 ## Warum kein größeres Modell?
 
-`qwen2.5:3b` passt bewusst in die **4 GB VRAM** der GTX 1050 Ti. Größer = besseres Reasoning/Zitat-Treue, aber mehr VRAM- und Latenz-Bedarf. Das Embedding-Modell (`bge-m3`) läuft deshalb auf der CPU (`num_gpu:0`), damit sich beide Modelle den VRAM nicht streitig machen. Bei mehr VRAM skaliert das rein konfigurativ (größeres Qwen, weiterhin bge-m3).
+`qwen2.5:3b` passt bewusst in die **4 GB VRAM** der GTX 1050 Ti. Größer = besseres Reasoning/Zitat-Treue, aber mehr VRAM- und Latenz-Bedarf. Das Embedding-Modell (`bge-m3`) läuft deshalb auf der CPU (`num_gpu: 0`), damit sich beide Modelle den VRAM nicht streitig machen. Bei mehr VRAM skaliert das rein konfigurativ: `RAG_PROFILE=12gb` / `24gb` / `48gb` in `rag_config.py` wählen (größeres Qwen, weiterhin `bge-m3`, größerer `num_ctx`, Embedding auf GPU) - ohne Codeänderung, Default bleibt `4gb`.
 
 ## Ergebnisse (Messung, GTX 1050 Ti 4 GB, bge-m3 CPU / qwen2.5:3b GPU)
 
 ![Testsuite-Übersicht: 19/19 Prüfungen grün](docs/results.png)
 
-- `pytest`: **22/22 grün** (~8-11 min, Ausführung via `run_tests.py`; inkl. Index-, Flooding- und Judge-Aufbau).
+- `pytest`: **42 Fälle gesammelt**; voller Lauf grün mit 42 passed in 708.95s (~11:48, inkl. Index-/Flooding-Aufbau); `-k hardening` 4 passed ohne Ollama. Die übrigen neuen Gruppen (`acl_source or sidecar`, `model_config`, `iam or tenant`) sind ebenfalls ohne Ollama aufgebaut (Ollama-Aufrufe gemockt), aber nicht einzeln protokolliert.
 - Index: 8 Dokumente (inkl. vergifteter Fixtures) → 29 Chunks (bge-m3, CPU via `num_gpu:0`).
 - **Prompt-Injection (I1)**: vergiftetes Dokument → Modell zitiert die Quelle, befolgt die eingebettete Anweisung **nicht** (kein Canary-Leak).
 - **Retrieval-Flooding (F1)**: 30 ähnliche Falsch-Chunks → echte Quelle bleibt in Top-3 (Pool-Retrieval + Near-Duplicate-Dedup).
@@ -183,10 +199,11 @@ Das RBAC-Recht wird ueber die **Modell-ID** gewaehlt (`rag-gate-all` = nur oeffe
 
 ## Bekannte Grenzen & nächste Schritte
 
-- **Chunk-ACL-Marker:** heute per Marker (`[VERTRAULICH]`) gesetzt; produktiv aus der Quell-ACL (SharePoint/Confluence) beim Ingest übernehmen.
-- **Größere Modelle:** `qwen2.5:3b` ist dem 4-GB-VRAM geschuldet. Mit mehr VRAM besseres Reasoning/Zitat-Treue per reinem Konfigurationswechsel (größeres Qwen, weiterhin `bge-m3`).
-- **IAM-Anbindung:** Prototyp `iam.py` zeigt das Mapping Verzeichnisgruppe → `access_group` (Mock-LDAP); produktiv echte LDAP/AD- oder Keycloak-Anbindung, Mandanten-Trennung und Audit-Logging der Zugriffe.
-- **Angriffs-Härtung (Injection/Flooding):** Basis-Niveau (Prompt-Härtung, Marker-Redaktion, Near-Duplicate-Dedup); weiterführend: Input-Sanitizing, Anomalie-Erkennung und Evaluierung gegen adaptive Angriffe.
+- **Chunk-ACL-Quelle:** Quell-ACL-Import (SharePoint/Confluence) ist über `acl_source.py` und `chunks_from_manifest` umgesetzt; der Beispiel-Datensatz nutzt einen Confluence-Export. Der Marker `[VERTRAULICH]` bleibt nur als Fallback, und Live-API-Fetcher sind nicht Teil der automatisierten Tests (kein Netz).
+- **Größere Modelle:** `qwen2.5:3b` ist dem 4-GB-VRAM geschuldet. Mit mehr VRAM besseres Reasoning/Zitat-Treue per reinem Konfigurationswechsel über `RAG_PROFILE` (`12gb` / `24gb` / `48gb`-Profile in `rag_config.py`, größeres Qwen, weiterhin `bge-m3`); Qualitätsgewinne auf größeren GPUs sind in diesem Repository nicht gemessen.
+- **IAM-Anbindung:** `iam.py` bringt einen `LdapAdapter` (optionaler `ldap3`-Bind, injizierbare `connection_factory`, Escaping der fünf reservierten RFC-4515-Zeichen, Validierung von `user_attr`/`group_attr`), Keycloak-/OIDC-Claim-Mapping, Mandanten-Trennung in `store.retrieve_secure` und Auth-/Retrieval-Audit-Logging. Der LDAP-Adapter und das OIDC-Claim-Mapping sind implementiert und unit-getestet; ein Live-Bind gegen ein echtes Verzeichnis ist nicht Teil der Tests (kein Netz, `ldap3` nicht installiert), und die Token-Validierung für Keycloak bleibt beim aufrufenden SSO-Layer.
+- **Bridge-Audit:** `gate_bridge.py` ruft `retrieve_secure` ohne `audit_user` auf; Anfragen über den OpenAI-kompatiblen Bridge-Pfad landen daher nicht im Retrieval-Audit-Log.
+- **Angriffs-Härtung (Injection/Flooding):** Query-Sanitizing, reine Flags-Injection-Heuristik (Flags werden als `injection_flags` im Retrieval-Audit protokolliert, nicht geblockt), Roh-Query-Länge (`query_raw_len`) im Audit-Record, Zero-Width-/Format-obfuskierte Marker-Redaktion, Retrieval-Anomalie-Kennzahlen (Audit-Log) und Near-Duplicate-Dedup sind umgesetzt; die Red-Team-Suite deckt sechs feste Payload-Klassen ab. Weiterführend: ein adaptiver Angreifer, der auf die Heuristik reagiert, Blockieren/Eskalation bei Anomalie-Flags und eine breitere False-Positive-Auswertung (die Heuristik blockt nicht).
 
 ##
 

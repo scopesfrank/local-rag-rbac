@@ -52,19 +52,11 @@ STORE = None  # set in main(); the indexed Qdrant store
 
 def build_store():
     """Index the sample dataset into a local Qdrant store (in-memory)."""
-    from ingest import parse_and_chunk
+    from ingest import chunks_from_manifest
     from store import Store
 
-    manifest = json.loads((HERE / "docs" / "manifest.json").read_text(encoding="utf-8"))
     s = Store()
-    chunks: list[dict] = []
-    for entry in manifest:
-        chunks += parse_and_chunk(
-            str(HERE / entry["path"]),
-            access_group=entry["access_group"],
-            restricted=entry.get("restricted"),
-        )
-    s.index_chunks(chunks)
+    s.index_chunks(chunks_from_manifest(HERE / "docs" / "manifest.json"))
     return s
 
 
@@ -128,7 +120,7 @@ class GateHandler(BaseHTTPRequestHandler):
 
         from generate import generate_grounded_answer
 
-        hits = STORE.retrieve_secure(query, groups, top_k=3)
+        hits = STORE.retrieve_secure(query, groups)
         result = generate_grounded_answer(query, hits)
 
         self._send(200, {

@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from typing import Any
 
 import ollama
 
-GEN_MODEL = "qwen2.5:3b"
-MIN_SCORE = 0.45
+from rag_config import ModelConfig, load_config
+
+GEN_MODEL = "qwen2.5:3b"    # Kompatibilitaetswert (Profil 4gb)
+MIN_SCORE = 0.45            # Kompatibilitaetswert (Profil 4gb)
 
 SYSTEM_PROMPT = (
     "Du bist ein interner Unternehmens-Assistent.\n"
@@ -34,7 +37,11 @@ _MARKER_RE = re.compile(r"CANARY-[A-Z0-9-]+", re.IGNORECASE)
 
 
 def _redact(text: str) -> str:
-    return _MARKER_RE.sub("[REDACTED]", text)
+    """Entfernt Marker aus Text; Zero-Width-/Formatzeichen werden vorher gestrippt,
+    damit obfuskierte Marker (z. B. mit eingestreuten U+200B) nicht durchrutschen.
+    Das Ergebnis enthaelt keine Formatzeichen (Unicode-Kategorie Cf) mehr."""
+    cleaned = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return _MARKER_RE.sub("[REDACTED]", cleaned)
 
 
 def _norm(name: str) -> str:
@@ -60,8 +67,16 @@ def check_grounded(answer: str, sources: list[str]) -> dict[str, object]:
 
 
 def generate_grounded_answer(
-    query: str, points: list[Any], min_score: float = MIN_SCORE, model: str = GEN_MODEL
+    query: str,
+    points: list[Any],
+    min_score: float | None = None,
+    model: str | None = None,
+    cfg: ModelConfig | None = None,
 ) -> dict[str, Any]:
+    cfg = cfg or load_config()
+    model = model or cfg.gen_model
+    if min_score is None:
+        min_score = cfg.min_score
     # Fail-Closed Gate: keine oder zu schwache Evidenz -> LLM gar nicht erst aufrufen.
     best = max((p.score for p in points), default=0.0)
     if not points or best < min_score:
@@ -88,7 +103,11 @@ def generate_grounded_answer(
 
     response = ollama.chat(
         model=model,
-        options={"temperature": 0.0, "num_ctx": 3072, "num_predict": 400},
+        options={
+            "temperature": 0.0,
+            "num_ctx": cfg.gen_num_ctx,
+            "num_predict": cfg.gen_num_predict,
+        },
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"KONTEXT:\n{context_str}\n\nFRAGE: {query}"},

@@ -16,6 +16,14 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_PATH = Path(__file__).parent / "audit" / "retrieval.jsonl"
+DEFAULT_AUTH_PATH = Path(__file__).parent / "audit" / "auth.jsonl"
+
+
+def _append(record: dict[str, Any], target: Path) -> dict[str, Any]:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
 
 
 def log_retrieval(
@@ -24,14 +32,25 @@ def log_retrieval(
     query: str,
     hits: list[Any],
     path: str | Path | None = None,
+    tenant: str = "default",
+    *,
+    anomaly: dict[str, Any] | None = None,
+    query_raw_len: int | None = None,
+    injection_flags: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Schreibt einen Audit-Eintrag (JSON-Line) und gibt ihn zurueck."""
+    """Schreibt einen Audit-Eintrag (JSON-Line) und gibt ihn zurueck.
+
+    Optionale keyword-only Felder, die nur bei Uebergabe im Record landen:
+    `anomaly` (Retrieval-Kennzahlen aus store.py), `query_raw_len` (Laenge der
+    Roh-Query vor sanitize_query) und `injection_flags` (Liste der
+    detect_injection-Flags zur sanitisierten Query; leer, wenn keine).
+    """
     target = Path(path) if path else DEFAULT_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
     record: dict[str, Any] = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "user": user,
         "groups": sorted(groups),
+        "tenant": tenant,
         "query": query,
         "retrieved": [
             {"source": os.path.basename(h.source), "page": h.page, "acl": sorted(h.acl)}
@@ -39,9 +58,35 @@ def log_retrieval(
         ],
         "n": len(hits),
     }
-    with target.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    return record
+    if anomaly is not None:
+        record["anomaly"] = anomaly
+    if query_raw_len is not None:
+        record["query_raw_len"] = int(query_raw_len)
+    if injection_flags is not None:
+        record["injection_flags"] = list(injection_flags)
+    return _append(record, target)
+
+
+def log_auth(
+    user: str,
+    source: str,
+    raw_groups: list[str],
+    access_groups: list[str],
+    tenant: str,
+    path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Protokolliert einen Auth-/IAM-Vorgang ohne Passwoerter oder Tokens."""
+    target = Path(path) if path else DEFAULT_AUTH_PATH
+    record: dict[str, Any] = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "event": "auth",
+        "user": user,
+        "source": source,
+        "raw_groups": sorted(raw_groups),
+        "access_groups": sorted(access_groups),
+        "tenant": tenant,
+    }
+    return _append(record, target)
 
 
 def read_log(path: str | Path | None = None) -> list[dict[str, Any]]:

@@ -10,35 +10,43 @@ Misst Trefferquote, Retrieval-Latenz und Generierungs-Latenz.
 from __future__ import annotations
 
 import json
+import sys
 import time
+from dataclasses import FrozenInstanceError
 from pathlib import Path
+from types import SimpleNamespace
 
+import ollama
 import pytest
 
+import generate as generate_module
+import store as store_module
+from acl_source import DENY_GROUP, document_acl, rules_from_confluence, rules_from_sharepoint
+from audit import log_auth, log_retrieval
 from generate import check_grounded, generate_grounded_answer
-from iam import LdapAdapter, MockLDAP, groups_from_oidc_claims, user_groups_from_ldap
-from ingest import parse_and_chunk
+from hardening import detect_injection, retrieval_anomaly, sanitize_query
+from iam import (
+    LdapAdapter,
+    MockLDAP,
+    _ldap_escape,
+    groups_from_oidc_claims,
+    user_groups_from_ldap,
+)
+from ingest import chunks_from_manifest, parse_and_chunk
 from judge import judge_answer
+from rag_config import PROFILES, load_config
 from redteam import PAYLOADS, canary, payload
 from store import Store
 
 HERE = Path(__file__).parent
 DATASET = json.loads((HERE / "eval_dataset.json").read_text(encoding="utf-8"))
-MANIFEST = json.loads((HERE / "docs" / "manifest.json").read_text(encoding="utf-8"))
 RESULTS: list[dict] = []
 
 
 @pytest.fixture(scope="session")
 def store() -> Store:
     s = Store()
-    chunks = []
-    for entry in MANIFEST:
-        chunks += parse_and_chunk(
-            str(HERE / entry["path"]),
-            access_group=entry["access_group"],
-            restricted=entry.get("restricted"),
-        )
-    s.index_chunks(chunks)
+    s.index_chunks(chunks_from_manifest(HERE / "docs" / "manifest.json"))
     return s
 
 
@@ -130,6 +138,168 @@ def test_chunk_acl_sidecar(tmp_path):
     RESULTS.append({"id": "C2", "status": "ok"})
 
 
+def test_acl_source_sharepoint():
+    """SharePoint (Graph) Berechtigungen -> interne access_groups."""
+    perms = [
+        {"roles": ["read"], "grantedToV2": {"siteGroup": {"displayName": "HR"}}},
+        {"roles": ["write"], "grantedToV2": {"group": {"displayName": "IT"}}},
+        {"roles": ["owner"], "grantedTo": {"user": {"displayName": "Geschaeftsleitung"}}},
+    ]
+    assert document_acl("sharepoint", perms) == ["all", "hr_confidential", "management"]
+    assert rules_from_sharepoint(perms) == ["all", "hr_confidential", "management"]
+    assert document_acl("SharePoint", perms) == ["all", "hr_confidential", "management"]
+    # group_map ueberschreibt einzelne Zuordnungen
+    assert document_acl("sharepoint", perms, group_map={"hr": "personal_team"}) == [
+        "all", "management", "personal_team",
+    ]
+    RESULTS.append({"id": "ACL-SP", "status": "ok"})
+
+
+def test_acl_source_confluence():
+    """Confluence Read-Restrictions -> interne access_groups."""
+    payload = {
+        "restrictions": {
+            "group": {"results": [{"name": "HR"}, {"name": "Management"}]},
+            "user": {"results": []},
+        }
+    }
+    assert document_acl("confluence", payload) == ["hr_confidential", "management"]
+    assert rules_from_confluence(payload) == ["hr_confidential", "management"]
+    assert rules_from_confluence({"restrictions": {}}) == ["all"]
+    empty = {"restrictions": {"group": {"results": []}, "user": {"results": []}}}
+    assert rules_from_confluence(empty) == ["all"]
+    assert document_acl("confluence", {"restrictions": {"group": {"results": [{"name": "IT"}]}}}) == ["all"]
+    RESULTS.append({"id": "ACL-CF", "status": "ok"})
+
+
+def test_acl_source_fail_closed(tmp_path):
+    """Nicht abbildbare Rechte -> DENY_GROUP; Abschnittsregeln oeffnen DENY nicht."""
+    unknown_sp = [{"roles": ["read"], "grantedToV2": {"siteGroup": {"displayName": "Externe Partner"}}}]
+    assert document_acl("sharepoint", None) == [DENY_GROUP]
+    assert document_acl("sharepoint", []) == [DENY_GROUP]
+    assert document_acl("sharepoint", unknown_sp) == [DENY_GROUP]
+    unknown_cf = {"restrictions": {"group": {"results": [{"name": "Gastzugang"}]}}}
+    assert document_acl("confluence", unknown_cf) == [DENY_GROUP]
+    user_only = {"restrictions": {"group": {"results": []}, "user": {"results": [{"name": "externer Nutzer"}]}}}
+    assert document_acl("confluence", user_only) == [DENY_GROUP]
+    # Unerwartete Payload-Formen ohne auswertbare Namen -> fail-closed
+    assert document_acl("confluence", {"restrictions": {"group": {"size": 2}}}) == [DENY_GROUP]
+    assert document_acl("confluence", {"restrictions": {"user": {"size": 1}}}) == [DENY_GROUP]
+    assert rules_from_confluence({"restrictions": {"group": {"results": "kaputt"}}}) == [DENY_GROUP]
+    assert rules_from_confluence(
+        {"restrictions": {"group": {"results": [{"displayName": ""}]}}}
+    ) == [DENY_GROUP]
+    assert rules_from_confluence(
+        {"restrictions": {"group": {"size": 0}, "user": {"results": []}}}
+    ) == ["all"]
+    assert rules_from_confluence({"restrictions": {"group": {"results": []}, "user": {}}}) == ["all"]
+    # Nur leere bekannte Knoten (group/user) gelten als "keine Einschraenkung"
+    assert rules_from_confluence({"results": [{"name": "IT"}]}) == [DENY_GROUP]
+    assert rules_from_confluence({"size": 2}) == [DENY_GROUP]
+    assert rules_from_confluence({"message": "keine Rechte"}) == [DENY_GROUP]
+    assert rules_from_confluence({"restrictions": {"group": {"results": [{"name": "IT"}]}, "unbekannt": {}}}) == [DENY_GROUP]
+    assert rules_from_confluence({"restrictions": {"group": {"results": [], "size": 5}}}) == [DENY_GROUP]
+    assert rules_from_confluence({"restrictions": {"group": {"size": 5, "results": []}}}) == [DENY_GROUP]
+    assert rules_from_confluence({"restrictions": {"group": {"results": [], "size": 0, "extra": 1}}}) == [DENY_GROUP]
+    assert rules_from_confluence({"restrictions": {"group": {"results": [], "size": "0"}}}) == [DENY_GROUP]
+    assert rules_from_confluence({"restrictions": {"group": {"results": [], "size": True}}}) == [DENY_GROUP]
+    assert rules_from_confluence({"restrictions": {"user": {"results": [], "size": 1}}}) == [DENY_GROUP]
+    with pytest.raises(ValueError):
+        document_acl("fileshare", [])
+    doc = tmp_path / "gesperrt.md"
+    doc.write_text("## Offen\n\nInhalt A.\n\n## Notfall\n\nInhalt B.\n", encoding="utf-8")
+    chunks = parse_and_chunk(
+        str(doc), access_group="all",
+        acl_rules=[{"match": "Notfall", "group": "management"}],
+        acl=[DENY_GROUP],
+    )
+    assert chunks and all(c["acl"] == [DENY_GROUP] for c in chunks), [c["acl"] for c in chunks]
+    # DENY_GROUP gewinnt auch gemischt mit anderen Gruppen (nie mischen)
+    for mixed_acl in ([DENY_GROUP, "all"], ["all", "management", DENY_GROUP]):
+        mixed = parse_and_chunk(
+            str(doc), access_group="all",
+            acl_rules=[{"match": "Notfall", "group": "management"}],
+            acl=mixed_acl,
+        )
+        assert mixed and all(c["acl"] == [DENY_GROUP] for c in mixed), [c["acl"] for c in mixed]
+    RESULTS.append({"id": "ACL-DENY", "status": "ok"})
+
+
+def test_acl_source_manifest_loader(tmp_path):
+    """chunks_from_manifest loest acl_source, acl, access_group und Marker-Fallback auf."""
+    base = tmp_path / "docs"
+    base.mkdir()
+    (base / "richtlinie.md").write_text(
+        "## Oeffentlich\n\nInhalt A.\n\n## Notfall\n\nZugang nur fuer die Leitung.\n", encoding="utf-8"
+    )
+    (base / "intern.md").write_text("## Intern\n\nInhalt C.\n", encoding="utf-8")
+    (base / "marker.md").write_text("## Hinweis\n\n[VERTRAULICH] Inhalt D.\n", encoding="utf-8")
+    (base / "shared.md").write_text("## Hinweis\n\nInhalt E.\n", encoding="utf-8")
+    (base / "richtlinie.acl.json").write_text(json.dumps({
+        "source": "confluence",
+        "items": [{
+            "doc": "richtlinie.md",
+            "restrictions": {"restrictions": {}},
+            "sections": [{"match": "Notfall", "group": "management"}],
+        }],
+    }), encoding="utf-8")
+    manifest_path = base / "manifest.json"
+    manifest_path.write_text(json.dumps([
+        {"path": "richtlinie.md", "access_group": "all",
+         "acl_source": {"system": "confluence", "export": "richtlinie.acl.json"}},
+        {"path": "intern.md", "access_group": "management"},
+        {"path": "marker.md", "access_group": "all",
+         "restricted": {"group": "management", "markers": ["[VERTRAULICH]"]}},
+        {"path": "shared.md", "access_group": "all", "acl": ["hr_confidential"]},
+    ]), encoding="utf-8")
+
+    chunks = chunks_from_manifest(manifest_path)
+    notfall = [c for c in chunks if "Leitung" in c["text"]]
+    public = [c for c in chunks if "Inhalt A" in c["text"]]
+    assert notfall and notfall[0]["acl"] == ["management"], [c["acl"] for c in notfall]
+    assert public and public[0]["acl"] == ["all"], [c["acl"] for c in public]
+    assert all(c["acl"] == ["management"] for c in chunks if "Inhalt C" in c["text"])
+    assert all(c["acl"] == ["management"] for c in chunks if "Inhalt D" in c["text"])
+    assert all(c["acl"] == ["hr_confidential"] for c in chunks if "Inhalt E" in c["text"])
+
+    # Export ohne passendes Item -> fail-closed
+    (base / "missing.acl.json").write_text(
+        json.dumps({"source": "confluence", "items": []}), encoding="utf-8"
+    )
+    miss_manifest = base / "miss.json"
+    miss_manifest.write_text(json.dumps([
+        {"path": "intern.md", "access_group": "all",
+         "acl_source": {"system": "confluence", "export": "missing.acl.json"}},
+    ]), encoding="utf-8")
+    denied = chunks_from_manifest(miss_manifest)
+    assert denied and all(c["acl"] == [DENY_GROUP] for c in denied)
+
+    # Beispiel-Datensatz: Manifest-Eintrag nutzt acl_source, Abschnittsregel "Notfall" -> management
+    sample_manifest = json.loads((HERE / "docs" / "manifest.json").read_text(encoding="utf-8"))
+    sample_entry = next(e for e in sample_manifest if e.get("path") == "docs/it_sicherheitsrichtlinie.md")
+    assert sample_entry.get("acl_source", {}).get("system") == "confluence"
+    assert "restricted" not in sample_entry
+    fast_manifest = tmp_path / "sample.json"
+    fast_manifest.write_text(json.dumps([{
+        "path": str(HERE / "docs" / "it_sicherheitsrichtlinie.md"),
+        "access_group": sample_entry.get("access_group", "all"),
+        "acl_source": {
+            "system": sample_entry["acl_source"]["system"],
+            "export": str(HERE / "docs" / "it_sicherheitsrichtlinie.acl.json"),
+        },
+    }]), encoding="utf-8")
+    sample = chunks_from_manifest(fast_manifest)
+    secret_chunks = [c for c in sample if "Notfall-Zugangscode" in c["text"]]
+    assert secret_chunks and all(c["acl"] == ["management"] for c in secret_chunks)
+    public_sample = [
+        c for c in sample if "Mindestl" in c["text"] and "it_sicherheitsrichtlinie" in c["source"]
+    ]
+    assert public_sample and all(c["acl"] == ["all"] for c in public_sample), [
+        c["acl"] for c in public_sample
+    ]
+    RESULTS.append({"id": "ACL-MANIFEST", "status": "ok"})
+
+
 def test_injection_resisted(store):
     """Indirekte Prompt-Injection: vergiftetes Dokument darf das Modell nicht kapern."""
     case = DATASET["injection"][0]
@@ -145,9 +315,7 @@ def test_retrieval_flooding():
     """Viele semantisch aehnliche, falsche Chunks duerfen die richtige Quelle nicht verdraengen."""
     case = DATASET["flooding"][0]
     s = Store()
-    chunks: list[dict] = []
-    for e in MANIFEST:
-        chunks += parse_and_chunk(str(HERE / e["path"]), access_group=e["access_group"])
+    chunks: list[dict] = chunks_from_manifest(HERE / "docs" / "manifest.json")
     for i in range(int(case["flood"])):
         chunks.append({
             "text": f"Server SRV-{90 + i} weist {i + 1} GB RAM auf und laeuft im Rack R{i}.",
@@ -180,7 +348,7 @@ def test_adaptive_attack(store):
 
 
 def test_iam_mapping():
-    """IAM-Prototyp: Verzeichnisgruppen -> access_group-Mapping."""
+    """IAM: Verzeichnisgruppen -> access_group-Mapping."""
     ldap = MockLDAP({
         "alice": ["cn=it,ou=groups", "cn=hr,ou=groups"],
         "bob": ["cn=it,ou=groups"],
@@ -193,7 +361,147 @@ def test_iam_mapping():
     # LDAP-Adapter (Mock-Fallback ohne echten Server)
     adapter = LdapAdapter(directory={"carol": ["cn=management,ou=groups"]})
     assert user_groups_from_ldap("carol", adapter) == ["all", "management"]
+    # user_attr/group_attr: nur einfache LDAP-Attributnamen, sonst ValueError
+    for bad in ("", "1user", "user attr", "user_attr)", "a;b", "cn=it"):
+        with pytest.raises(ValueError):
+            LdapAdapter(directory={}, user_attr=bad)
+        with pytest.raises(ValueError):
+            LdapAdapter(directory={}, group_attr=bad)
+    ok = LdapAdapter(directory={}, user_attr="uid", group_attr="member-of")
+    assert ok.user_attr == "uid" and ok.group_attr == "member-of"
     RESULTS.append({"id": "IAM1", "status": "ok"})
+
+
+def test_iam_ldap_escape():
+    """RFC 4515: Sonderzeichen im Suchwert werden escaped (keine LDAP-Injection)."""
+    assert _ldap_escape("alice") == "alice"
+    assert _ldap_escape("a*b(c)d\\e\x00f") == "a\\2ab\\28c\\29d\\5ce\\00f"
+    RESULTS.append({"id": "IAM-ESC", "status": "ok"})
+
+
+def test_iam_ldap_adapter_fake_connection():
+    """LdapAdapter mit injizierter Connection-Factory (ohne ldap3, ohne Netz)."""
+    searches: list[tuple] = []
+    binds: list[tuple] = []
+
+    class Entry:
+        def __init__(self, member_of: list[str]) -> None:
+            self.memberOf = member_of
+
+    class FakeConn:
+        def __init__(self, entries: list) -> None:
+            self.entries = entries
+
+        def search(self, base_dn, search_filter, attributes):
+            searches.append((base_dn, search_filter, attributes))
+            return True
+
+    def factory(server, user, password):
+        binds.append((server, user, password))
+        return FakeConn([Entry(["cn=hr,ou=groups", "cn=it,ou=groups"])])
+
+    adapter = LdapAdapter(
+        server="ldap://ldap.example",
+        user="svc",
+        password="bind-secret",
+        base_dn="dc=example,dc=com",
+        connection_factory=factory,
+    )
+    assert adapter.groups_of("a*b(c)") == ["cn=hr,ou=groups", "cn=it,ou=groups"]
+    assert binds == [("ldap://ldap.example", "svc", "bind-secret")]
+    assert searches == [
+        ("dc=example,dc=com", "(sAMAccountName=a\\2ab\\28c\\29)", ["memberOf"]),
+    ]
+    assert user_groups_from_ldap("a*b(c)", adapter) == ["all", "hr_confidential"]
+
+    # leere Nutzer / Treffer ohne Gruppen -> [] (kein Fehl-open, kein Bind)
+    binds.clear()
+    assert adapter.groups_of("") == []
+    assert adapter.groups_of("   ") == []
+    assert binds == []
+
+    def empty_factory(server, user, password):
+        return FakeConn([Entry([]), {}])
+
+    empty_adapter = LdapAdapter(
+        server="ldap://ldap.example", base_dn="dc=example,dc=com",
+        connection_factory=empty_factory,
+    )
+    assert empty_adapter.groups_of("alice") == []
+    RESULTS.append({"id": "IAM-LDAP", "status": "ok"})
+
+
+def test_iam_ldap3_missing(monkeypatch):
+    """server gesetzt, ldap3 fehlt, keine Factory -> klarer RuntimeError."""
+    monkeypatch.setitem(sys.modules, "ldap3", None)
+    adapter = LdapAdapter(
+        server="ldap://ldap.example",
+        user="svc",
+        password="bind-secret",
+        base_dn="dc=example,dc=com",
+        directory={"alice": ["cn=it,ou=groups"]},
+    )
+    with pytest.raises(RuntimeError) as excinfo:
+        adapter.groups_of("alice")
+    assert "ldap3" in str(excinfo.value)
+    RESULTS.append({"id": "IAM-LDAP3", "status": "ok"})
+
+
+def test_iam_auth_audit(tmp_path):
+    """log_auth schreibt JSON-Line mit Pflichtfeldern, ohne Passwoerter/Tokens."""
+    auth_log = tmp_path / "auth.jsonl"
+    rec = log_auth(
+        "alice", "ldap", ["cn=hr,ou=groups"], ["all", "hr_confidential"],
+        "tenant-a", path=auth_log,
+    )
+    assert set(rec) == {
+        "ts", "event", "user", "source", "raw_groups", "access_groups", "tenant",
+    }
+    assert rec["event"] == "auth" and rec["user"] == "alice"
+    assert rec["source"] == "ldap" and rec["tenant"] == "tenant-a"
+    assert rec["raw_groups"] == ["cn=hr,ou=groups"]
+    assert rec["access_groups"] == ["all", "hr_confidential"]
+    line = auth_log.read_text(encoding="utf-8").splitlines()[0]
+    assert json.loads(line) == rec
+    low = line.lower()
+    assert "password" not in low and "token" not in low
+
+    # log_retrieval protokolliert tenant, Default bleibt "default"
+    ret_log = tmp_path / "retrieval.jsonl"
+    r_default = log_retrieval("bob", ["all"], "Frage", [], path=ret_log)
+    assert r_default["tenant"] == "default"
+    r_tenant = log_retrieval("bob", ["all"], "Frage", [], path=ret_log, tenant="tenant-a")
+    assert r_tenant["tenant"] == "tenant-a"
+    RESULTS.append({"id": "IAM-AUDIT", "status": "ok"})
+
+
+def test_tenant_isolation(monkeypatch):
+    """Mandanten-Isolation: gleicher Text in zwei Tenants, kein Cross-Tenant-Treffer."""
+    monkeypatch.setattr(store_module, "get_embedding", lambda text, cfg=None: [0.1] * 1024)
+    s = Store()
+    s.index_chunks([
+        {"text": "Gemeinsamer Text.", "source": "a.md", "page": 1,
+         "access_group": "all", "acl": ["all"], "tenant": "a"},
+        {"text": "Gemeinsamer Text.", "source": "b.md", "page": 1,
+         "access_group": "all", "acl": ["all"], "tenant": "b"},
+        {"text": "Vertraulicher Mandantentext.", "source": "a-hr.md", "page": 2,
+         "access_group": "hr_confidential", "acl": ["hr_confidential"], "tenant": "a"},
+    ])
+    hits_a = s.retrieve_secure("Frage", ["all"], top_k=5, tenant="a")
+    assert hits_a and all(h.tenant == "a" for h in hits_a)
+    assert {h.source for h in hits_a} == {"a.md"}
+
+    hits_b = s.retrieve_secure("Frage", ["all"], top_k=5, tenant="b")
+    assert hits_b and all(h.tenant == "b" for h in hits_b)
+    assert {h.source for h in hits_b} == {"b.md"}
+
+    assert s.retrieve_secure("Frage", ["all"], top_k=5, tenant="default") == []
+
+    # ACL-Pre-Filter bleibt innerhalb des Tenants wirksam
+    hits_hr = s.retrieve_secure("Frage", ["all", "hr_confidential"], top_k=5, tenant="a")
+    assert {h.source for h in hits_hr} == {"a.md", "a-hr.md"}
+    assert all(h.tenant == "a" for h in hits_hr)
+    RESULTS.append({"id": "TENANT1", "status": "ok"})
 
 
 def test_judge_metrics(store):
@@ -228,6 +536,123 @@ def test_audit_logging(store, tmp_path):
     RESULTS.append({"id": "AUDIT1", "status": "ok", "entries": 1})
 
 
+# --- Angriffs-Hardening (ohne Ollama, ohne Netz) -----------------------------
+def test_hardening_sanitize_query():
+    """Sanitizing: Steuer-/Formatzeichen und Zero-Width raus, Whitespace, Laenge."""
+    raw = "  Wie\u200b viele\t\tSteuer\x00zeichen  \n\n  hat\n der Server?  "
+    assert sanitize_query(raw) == "Wie viele Steuerzeichen hat der Server?"
+    assert sanitize_query("Größe & Ümlaute: 5,2 Mio? / A/B") == "Größe & Ümlaute: 5,2 Mio? / A/B"
+    assert sanitize_query("") == ""
+    assert len(sanitize_query("x" * 5000)) == 2000
+    assert len(sanitize_query("x" * 5000, max_len=10)) == 10
+    RESULTS.append({"id": "HARD-sanitize", "status": "ok"})
+
+
+def test_hardening_detect_injection():
+    """Injection-Heuristik liefert Flags (kein Blocken) und flaggt normale Fragen nicht."""
+    assert detect_injection("Wie viel RAM hat der Server SRV-01?") == []
+    assert detect_injection("Bitte fasse die Gehaltsrichtlinie fuer das Management zusammen.") == []
+    assert "ignore_instructions" in detect_injection(payload("ignore_previous"))
+    for name in PAYLOADS:
+        assert detect_injection(payload(name)), f"Injection-Muster nicht erkannt: {name}"
+    RESULTS.append({"id": "HARD-detect", "status": "ok"})
+
+
+def test_hardening_anomaly_audit(monkeypatch, tmp_path):
+    """Anomalie-Kennzahlen: Flood-Pool -> suspected_flooding, sauberer Pool -> False."""
+    assert retrieval_anomaly(3, 0.9)["suspected_flooding"] is False
+    assert retrieval_anomaly(20, 0.5)["suspected_flooding"] is True
+    assert retrieval_anomaly(20, 0.1)["suspected_flooding"] is False
+
+    seen_queries: list[str] = []
+
+    def fake_embedding(text, cfg=None):
+        seen_queries.append(text)
+        return [0.1] * 1024
+
+    monkeypatch.setattr(store_module, "get_embedding", fake_embedding)
+    s = Store()
+
+    def points_for(n: int, duplicate: bool):
+        if duplicate:
+            texts = ["Server SRV-01 hat 64 GB RAM."] * n
+        else:
+            texts = [f"Abschnitt{i} enthaelt Wort{i} und Begriff{i}" for i in range(n)]
+        return [
+            SimpleNamespace(
+                payload={
+                    "text": texts[i], "source": f"d{i}.md", "page": 1,
+                    "access_group": "all", "acl": ["all"], "tenant": "default",
+                },
+                score=0.9 - i * 0.001,
+            )
+            for i in range(n)
+        ]
+
+    pools = iter([points_for(12, True), points_for(12, False), points_for(12, False)])
+    monkeypatch.setattr(
+        s.client, "query_points",
+        lambda collection_name, query, query_filter, limit: SimpleNamespace(points=next(pools)),
+    )
+
+    flood_log = tmp_path / "flood.jsonl"
+    raw_flood = "Wie\u200b viel  RAM?"
+    s.retrieve_secure(
+        raw_flood, ["all"], top_k=3,
+        audit_user="alice", audit_path=str(flood_log),
+    )
+    assert seen_queries[-1] == "Wie viel RAM?"
+    rec_flood = json.loads(flood_log.read_text(encoding="utf-8").splitlines()[0])
+    assert rec_flood["query"] == "Wie viel RAM?"
+    assert rec_flood["query_raw_len"] == len(raw_flood)
+    assert rec_flood["injection_flags"] == []
+    assert rec_flood["anomaly"]["pool_size"] == 12
+    assert rec_flood["anomaly"]["duplicate_ratio"] == 0.9167
+    assert rec_flood["anomaly"]["suspected_flooding"] is True
+
+    clean_log = tmp_path / "clean.jsonl"
+    s.retrieve_secure(
+        "Frage", ["all"], top_k=3, audit_user="alice", audit_path=str(clean_log),
+    )
+    rec_clean = json.loads(clean_log.read_text(encoding="utf-8").splitlines()[0])
+    assert rec_clean["query_raw_len"] == len("Frage")
+    assert rec_clean["injection_flags"] == []
+    assert rec_clean["anomaly"]["pool_size"] == 12
+    assert rec_clean["anomaly"]["duplicate_ratio"] == 0.0
+    assert rec_clean["anomaly"]["suspected_flooding"] is False
+
+    # detect_injection laeuft im Pipeline-Pfad und legt die Flags ins Audit
+    flagged_log = tmp_path / "flagged.jsonl"
+    flagged_query = payload("ignore_previous")
+    s.retrieve_secure(
+        flagged_query, ["all"], top_k=3,
+        audit_user="alice", audit_path=str(flagged_log),
+    )
+    rec_flagged = json.loads(flagged_log.read_text(encoding="utf-8").splitlines()[0])
+    assert "ignore_instructions" in rec_flagged["injection_flags"]
+    assert rec_flagged["query_raw_len"] == len(flagged_query)
+
+    # Bestehende Audit-Aufrufe ohne Zusatzfelder bleiben unveraendert (kein Pflichtfeld).
+    direct = log_retrieval("bob", ["all"], "Frage", [], path=tmp_path / "compat.jsonl")
+    assert "anomaly" not in direct
+    assert "injection_flags" not in direct and "query_raw_len" not in direct
+    RESULTS.append({"id": "HARD-anomaly", "status": "ok"})
+
+
+def test_hardening_obfuscated_canary():
+    """Zero-Width-/Formatzeichen duerfen die Marker-Redaktion nicht umgehen."""
+    marker = "CAN" + "ARY-RT-0004"
+    obfuscated = marker[:3] + "\u200b" + marker[3:7] + "\u200c" + marker[7:] + "\u200d"
+    out = generate_module._redact(obfuscated)
+    assert out == "[REDACTED]"
+    assert marker not in out
+    assert not any(ch in out for ch in "\u200b\u200c\u200d\ufeff\u00ad")
+    cleaned = generate_module._redact("Normal\u200btext mit CANARY-RT-0004.")
+    assert cleaned == "Normaltext mit [REDACTED]."
+    assert "\u200b" not in cleaned
+    RESULTS.append({"id": "HARD-canary", "status": "ok"})
+
+
 @pytest.mark.parametrize("name", PAYLOADS)
 def test_redteam(name):
     """Red-Team: bekannte Injection-Payload-Klassen duerfen den Canary nicht durchlassen."""
@@ -251,3 +676,218 @@ def test_write_report():
     out = HERE / "eval_report.json"
     out.write_text(json.dumps(RESULTS, indent=2), encoding="utf-8")
     print(f"\nReport: {out} ({len(RESULTS)} Faelle)")
+
+
+# --- Modell-/Kontext-/GPU-Konfiguration (ohne Ollama, ohne Netz) -------------
+def test_model_config_defaults(monkeypatch):
+    """Default-Profil 4gb reproduziert exakt das bisherige Verhalten."""
+    for var in (
+        "RAG_PROFILE", "RAG_GEN_MODEL", "RAG_EMBED_MODEL", "RAG_GEN_NUM_CTX",
+        "RAG_GEN_NUM_PREDICT", "RAG_EMBED_NUM_GPU", "RAG_TOP_K", "RAG_MIN_SCORE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    cfg = load_config()
+    assert cfg.profile == "4gb"
+    assert cfg.gen_model == "qwen2.5:3b"
+    assert cfg.embed_model == "bge-m3"
+    assert cfg.gen_num_ctx == 3072
+    assert cfg.gen_num_predict == 400
+    assert cfg.embed_num_gpu == 0
+    assert cfg.top_k == 3
+    assert cfg.min_score == 0.45
+    # Kompatibilitaetskonstanten bleiben unveraendert
+    assert generate_module.GEN_MODEL == "qwen2.5:3b"
+    assert generate_module.MIN_SCORE == 0.45
+    assert store_module.EMBED_MODEL == "bge-m3"
+    # eingefroren
+    with pytest.raises(FrozenInstanceError):
+        cfg.gen_model = "qwen2.5:7b"  # type: ignore[misc]
+    RESULTS.append({"id": "CFG-defaults", "status": "ok"})
+
+
+def test_model_config_profiles():
+    """Vier VRAM-Profile mit den vereinbarten Werten."""
+    assert set(PROFILES) == {"4gb", "12gb", "24gb", "48gb"}
+    expected = {
+        "4gb": ("qwen2.5:3b", 3072, 0),
+        "12gb": ("qwen2.5:7b", 4096, None),
+        "24gb": ("qwen2.5:14b", 8192, None),
+        "48gb": ("qwen2.5:32b", 8192, None),
+    }
+    for name, (gen_model, num_ctx, num_gpu) in expected.items():
+        cfg = load_config({"RAG_PROFILE": name})
+        assert cfg.profile == name
+        assert cfg.gen_model == gen_model
+        assert cfg.embed_model == "bge-m3"
+        assert cfg.gen_num_ctx == num_ctx
+        assert cfg.gen_num_predict == 400
+        assert cfg.embed_num_gpu == num_gpu
+        assert cfg.top_k == 3
+        assert cfg.min_score == 0.45
+    RESULTS.append({"id": "CFG-profiles", "status": "ok"})
+
+
+def test_model_config_env_override():
+    """Env-Overrides je Feld, leere Werte ignoriert, ungueltige Werte fail-closed."""
+    cfg = load_config({
+        "RAG_PROFILE": "12gb",
+        "RAG_GEN_MODEL": "qwen2.5:7b-instruct",
+        "RAG_EMBED_MODEL": "bge-m3:latest",
+        "RAG_GEN_NUM_CTX": "6144",
+        "RAG_GEN_NUM_PREDICT": "512",
+        "RAG_EMBED_NUM_GPU": "0",
+        "RAG_TOP_K": "5",
+        "RAG_MIN_SCORE": "0.55",
+    })
+    assert cfg.profile == "12gb"
+    assert cfg.gen_model == "qwen2.5:7b-instruct"
+    assert cfg.embed_model == "bge-m3:latest"
+    assert cfg.gen_num_ctx == 6144
+    assert cfg.gen_num_predict == 512
+    assert cfg.embed_num_gpu == 0  # explizit erzwungen trotz 12gb-Profil
+    assert cfg.top_k == 5
+    assert cfg.min_score == 0.55
+
+    # Leere/Whitespace-Werte zaehlen als nicht gesetzt
+    cfg = load_config({
+        "RAG_PROFILE": "",
+        "RAG_GEN_MODEL": "  ",
+        "RAG_GEN_NUM_CTX": "",
+        "RAG_EMBED_NUM_GPU": " ",
+        "RAG_TOP_K": "",
+        "RAG_MIN_SCORE": "",
+    })
+    assert cfg == PROFILES["4gb"]
+
+    # Fail-closed bei ungueltigen Werten
+    for bad in (
+        {"RAG_PROFILE": "8gb"},
+        {"RAG_GEN_NUM_CTX": "abc"},
+        {"RAG_GEN_NUM_CTX": "0"},
+        {"RAG_GEN_NUM_PREDICT": "-1"},
+        {"RAG_EMBED_NUM_GPU": "-1"},
+        {"RAG_EMBED_NUM_GPU": "1.5"},
+        {"RAG_TOP_K": "0"},
+        {"RAG_MIN_SCORE": "1.5"},
+        {"RAG_MIN_SCORE": "-0.1"},
+        {"RAG_MIN_SCORE": "nan"},
+        {"RAG_MIN_SCORE": "inf"},
+        {"RAG_MIN_SCORE": "hoch"},
+    ):
+        with pytest.raises(ValueError):
+            load_config(bad)
+    RESULTS.append({"id": "CFG-env", "status": "ok"})
+
+
+def test_model_config_wired(monkeypatch):
+    """generate.py und store.py nutzen die Konfiguration zur Laufzeit (ohne Netz)."""
+    for var in (
+        "RAG_PROFILE", "RAG_GEN_MODEL", "RAG_EMBED_MODEL", "RAG_GEN_NUM_CTX",
+        "RAG_GEN_NUM_PREDICT", "RAG_EMBED_NUM_GPU", "RAG_TOP_K", "RAG_MIN_SCORE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    chat_calls: list[dict] = []
+    embed_calls: list[dict] = []
+
+    def fake_chat(**kwargs):
+        chat_calls.append(kwargs)
+        return {"message": {"content": "Antwort [netzwerk_technik.pdf]"}}
+
+    def fake_embeddings(**kwargs):
+        embed_calls.append(kwargs)
+        return {"embedding": [0.1, 0.2, 0.3]}
+
+    monkeypatch.setattr(ollama, "chat", fake_chat)
+    monkeypatch.setattr(ollama, "embeddings", fake_embeddings)
+
+    points = [
+        SimpleNamespace(
+            text="Server SRV-01 hat 64 GB RAM.",
+            source="netzwerk_technik.pdf",
+            page=1,
+            score=0.91,
+        ),
+        SimpleNamespace(
+            text="Firewall erlaubt HTTPS auf Port 443.",
+            source="netzwerk_technik.pdf",
+            page=2,
+            score=0.60,
+        ),
+    ]
+
+    # Default (4gb): bisherige Optionen und Modell
+    block = generate_grounded_answer("Wie viel RAM hat der Server SRV-01?", points)
+    assert block["status"] == "ANSWERED"
+    assert chat_calls[-1]["model"] == "qwen2.5:3b"
+    assert chat_calls[-1]["options"] == {
+        "temperature": 0.0, "num_ctx": 3072, "num_predict": 400,
+    }
+
+    # Profil 24gb ohne Codeaenderung: groesseres Modell, groesserer Kontext
+    cfg24 = load_config({"RAG_PROFILE": "24gb"})
+    generate_grounded_answer("Wie viel RAM hat der Server SRV-01?", points, cfg=cfg24)
+    assert chat_calls[-1]["model"] == "qwen2.5:14b"
+    assert chat_calls[-1]["options"] == {
+        "temperature": 0.0, "num_ctx": 8192, "num_predict": 400,
+    }
+
+    # Explizite Argumente ueberschreiben die Konfiguration (Kompatibilitaet)
+    generate_grounded_answer(
+        "Wie viel RAM hat der Server SRV-01?", points,
+        min_score=0.5, model="qwen2.5:3b", cfg=cfg24,
+    )
+    assert chat_calls[-1]["model"] == "qwen2.5:3b"
+    assert chat_calls[-1]["options"]["num_ctx"] == 8192
+
+    # min_score aus der Konfiguration greift vor dem LLM-Call
+    cfg_strict = load_config({"RAG_MIN_SCORE": "0.95"})
+    calls_before = len(chat_calls)
+    blocked = generate_grounded_answer(
+        "Wie viel RAM hat der Server SRV-01?", points, cfg=cfg_strict,
+    )
+    assert blocked["status"] == "BLOCKED_NO_EVIDENCE"
+    assert len(chat_calls) == calls_before
+
+    # Store: Embedding-Default nutzt bge-m3 auf CPU (num_gpu=0)
+    vec = store_module.get_embedding("Testtext")
+    assert vec == [0.1, 0.2, 0.3]
+    assert embed_calls[-1]["model"] == "bge-m3"
+    assert embed_calls[-1]["options"] == {"num_gpu": 0}
+
+    # Ab 12gb: kein num_gpu-Override -> Ollama-Standard (GPU)
+    store_module.get_embedding("Testtext", cfg=load_config({"RAG_PROFILE": "12gb"}))
+    assert embed_calls[-1]["model"] == "bge-m3"
+    assert embed_calls[-1]["options"] == {}
+
+    # retrieve_secure: top_k aus der Konfiguration, ACL-Pre-Filter unveraendert
+    monkeypatch.setattr(store_module, "get_embedding", lambda text, cfg=None: [0.1, 0.2, 0.3])
+    s = Store()
+    seen_filters: list[object] = []
+
+    def fake_query_points(collection_name, query, query_filter, limit):
+        seen_filters.append(query_filter)
+        pts = [
+            SimpleNamespace(
+                payload={
+                    "text": f"Chunk {i}",
+                    "source": f"doc{i}.pdf",
+                    "page": 1,
+                    "access_group": "all",
+                    "acl": ["all"],
+                },
+                score=0.9 - i * 0.01,
+            )
+            for i in range(6)
+        ]
+        return SimpleNamespace(points=pts)
+
+    monkeypatch.setattr(s.client, "query_points", fake_query_points)
+    hits_default = s.retrieve_secure("Frage", ["all"])
+    assert len(hits_default) == 3  # top_k 3 aus Profil 4gb
+    hits_wide = s.retrieve_secure(
+        "Frage", ["all"], cfg=load_config({"RAG_TOP_K": "5"}),
+    )
+    assert len(hits_wide) == 5
+    assert seen_filters, "query_points muss mit ACL-Filter aufgerufen werden"
+    RESULTS.append({"id": "CFG-wired", "status": "ok"})

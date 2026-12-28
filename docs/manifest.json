@@ -1,6 +1,6 @@
 [
   {"path": "docs/netzwerk_technik.pdf", "access_group": "all"},
-  {"path": "docs/it_sicherheitsrichtlinie.md", "access_group": "all", "restricted": {"group": "management", "markers": ["[VERTRAULICH]"]}},
+  {"path": "docs/it_sicherheitsrichtlinie.md", "access_group": "all", "acl_source": {"system": "confluence", "export": "docs/it_sicherheitsrichtlinie.acl.json"}},
   {"path": "docs/backup_konzept.pdf", "access_group": "all"},
   {"path": "docs/betriebshandbuch.pdf", "access_group": "all"},
   {"path": "docs/hr_gehaltsrichtlinie.pdf", "access_group": "hr_confidential"},

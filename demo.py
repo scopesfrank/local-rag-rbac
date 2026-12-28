@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from generate import generate_grounded_answer
-from ingest import parse_and_chunk
+from ingest import chunks_from_manifest
 from store import Store
 
 HERE = Path(__file__).parent
@@ -44,9 +44,7 @@ def esc(s: str) -> str:
 def main() -> None:
     t0 = time.perf_counter()
     store = Store()
-    chunks: list[dict] = []
-    for e in MANIFEST:
-        chunks += parse_and_chunk(str(HERE / e["path"]), access_group=e["access_group"], restricted=e.get("restricted"))
+    chunks: list[dict] = chunks_from_manifest(HERE / "docs" / "manifest.json")
     for i in range(FLOOD):
         chunks.append({
             "text": f"Server SRV-{90 + i} weist {i + 1} GB RAM auf und laeuft im Rack R{i}.",
