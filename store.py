@@ -53,6 +53,21 @@ def get_embedding(text: str, cfg: ModelConfig | None = None) -> list[float]:
     return res["embedding"]
 
 
+def _check_embedding_dim(vector: list[float], model: str) -> None:
+    """Fail-closed: Vektor muss zur Collection-Dimension EMBED_DIM passen.
+
+    RAG_EMBED_MODEL ist frei ueberschreibbar; ein Modell mit anderer Dimension
+    wuerde sonst erst beim Qdrant-Upsert mit kryptischem Fehler scheitern.
+    """
+    if len(vector) != EMBED_DIM:
+        raise ValueError(
+            f"Embedding-Modell {model!r} liefert {len(vector)} Dimensionen, "
+            f"erwartet werden {EMBED_DIM} (Collection {COLLECTION!r}, EMBED_DIM={EMBED_DIM}). "
+            f"RAG_EMBED_MODEL auf ein Modell mit {EMBED_DIM} Dimensionen setzen "
+            f"oder die Collection mit recreate=True neu aufbauen."
+        )
+
+
 def _jaccard(a: str, b: str) -> float:
     sa, sb = set(a.lower().split()), set(b.lower().split())
     if not sa or not sb:
@@ -89,9 +104,11 @@ class Store:
             )
 
     def index_chunks(self, chunks: list[dict[str, Any]]) -> int:
+        cfg = load_config()
         points = []
         for idx, chunk in enumerate(chunks):
-            vector = get_embedding(chunk["text"])
+            vector = get_embedding(chunk["text"], cfg=cfg)
+            _check_embedding_dim(vector, cfg.embed_model)
             acl = chunk.get("acl") or [chunk["access_group"]]
             tenant = chunk.get("tenant") or "default"
             points.append(
@@ -130,6 +147,7 @@ class Store:
         injection_flags = detect_injection(clean_query)
         raw_query_len = len(query) if isinstance(query, str) else len(str(query or ""))
         query_vector = get_embedding(clean_query, cfg=cfg)
+        _check_embedding_dim(query_vector, cfg.embed_model)
         # Harter Pre-Filter auf Chunk-Ebene: nur Chunks, fuer die der Nutzer Rechte hat.
         # Zusaetzlich immer Mandanten-Isolation: nur Chunks des angefragten Tenants.
         access_filter = Filter(

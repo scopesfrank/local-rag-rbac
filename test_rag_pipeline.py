@@ -1054,7 +1054,7 @@ def test_model_config_wired(monkeypatch):
     assert embed_calls[-1]["options"] == {}
 
     # retrieve_secure: top_k aus der Konfiguration, ACL-Pre-Filter unveraendert
-    monkeypatch.setattr(store_module, "get_embedding", lambda text, cfg=None: [0.1, 0.2, 0.3])
+    monkeypatch.setattr(store_module, "get_embedding", lambda text, cfg=None: [0.1] * store_module.EMBED_DIM)
     s = Store()
     seen_filters: list[object] = []
 
@@ -1121,3 +1121,37 @@ def test_model_config_judge(monkeypatch):
     assert calls[-1]["model"] == "qwen2.5:3b"
     assert calls[-1]["options"]["num_ctx"] == 3072
     RESULTS.append({"id": "CFG-judge", "status": "ok"})
+
+
+def test_model_config_embedding_dimension(monkeypatch):
+    """Falsche Embedding-Dimension bricht mit klarem ValueError (Modellname) ab, ohne Ollama."""
+    for var in ("RAG_PROFILE", "RAG_EMBED_MODEL", "RAG_EMBED_NUM_GPU"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("RAG_EMBED_MODEL", "nomic-embed-text")  # 768-dim Modell
+
+    s = Store()
+
+    # index_chunks: 768 Dimensionen passen nicht zu EMBED_DIM=1024
+    monkeypatch.setattr(store_module, "get_embedding", lambda text, cfg=None: [0.1] * 768)
+    with pytest.raises(ValueError) as exc_index:
+        s.index_chunks([{"text": "Server SRV-01 hat 64 GB RAM.", "source": "a.md",
+                         "access_group": "all"}])
+    msg = str(exc_index.value)
+    assert "nomic-embed-text" in msg, msg
+    assert "768" in msg and "1024" in msg, msg
+    # fail-closed: bei falscher Dimension wird nichts upserted
+    assert s.client.count(store_module.COLLECTION).count == 0
+
+    # retrieve_secure: gleicher Fehlerpfad fuer die Query
+    with pytest.raises(ValueError) as exc_query:
+        s.retrieve_secure("Frage", ["all"])
+    assert "nomic-embed-text" in str(exc_query.value), str(exc_query.value)
+
+    # passende Dimension laeuft durch (kein Fehlalarm)
+    monkeypatch.setattr(
+        store_module, "get_embedding", lambda text, cfg=None: [0.1] * store_module.EMBED_DIM
+    )
+    assert s.index_chunks([{"text": "Server SRV-01 hat 64 GB RAM.", "source": "a.md",
+                            "access_group": "all"}]) == 1
+    assert s.retrieve_secure("Frage", ["all"], top_k=1)
+    RESULTS.append({"id": "CFG-embed-dim", "status": "ok"})
