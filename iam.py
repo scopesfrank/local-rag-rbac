@@ -29,6 +29,27 @@ ROLE_TO_ACCESS_GROUP: dict[str, str] = {
 }
 
 
+def _normalize_role(role: Any) -> str:
+    """Verzeichnis-Gruppe fuer den Mapping-Lookup normalisieren.
+
+    Wie im ACL-Import: trimmen und casefolden. Zusaetzlich werden Leerzeichen
+    um Kommas entfernt, weil DNs ueblicherweise als "CN=HR, OU=Groups"
+    geschrieben werden, die Mapping-Schluessel aber ohne Leerzeichen notiert
+    sind.
+    """
+    text = str(role).strip().casefold()
+    return re.sub(r"\s*,\s*", ",", text)
+
+
+def _access_group_for(role: Any, mapping: dict[str, str]) -> str | None:
+    """Interne access_group zu einer Verzeichnis-Gruppe (case-insensitiv, getrimmt)."""
+    key = _normalize_role(role)
+    if not key:
+        return None
+    normalized = {_normalize_role(k): str(v).strip() for k, v in mapping.items()}
+    return normalized.get(key)
+
+
 def _ldap_escape(value: str) -> str:
     """Escaped die fuenf reservierten Zeichen nach RFC 4515 (keine LDAP-Injection).
 
@@ -66,7 +87,7 @@ def user_groups_from_ldap(user: str, ldap: MockLDAP) -> list[str]:
     """Liefert die internen access_groups eines Nutzers aus seinen Verzeichnis-Gruppen."""
     groups = {"all"}
     for role in ldap.groups_of(user):
-        mapped = ROLE_TO_ACCESS_GROUP.get(role)
+        mapped = _access_group_for(role, ROLE_TO_ACCESS_GROUP)
         if mapped:
             groups.add(mapped)
     return sorted(groups)
@@ -80,7 +101,7 @@ def groups_from_oidc_claims(claims: dict, claim: str = "groups") -> list[str]:
     """
     groups = {"all"}
     for role in claims.get(claim, []) or []:
-        mapped = ROLE_TO_ACCESS_GROUP.get(role)
+        mapped = _access_group_for(role, ROLE_TO_ACCESS_GROUP)
         if mapped:
             groups.add(mapped)
     return sorted(groups)

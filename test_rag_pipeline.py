@@ -379,6 +379,23 @@ def test_iam_mapping():
     assert user_groups_from_ldap("unbekannt", ldap) == ["all"]
     # OIDC (Keycloak/Azure AD): groups-Claim -> access_group
     assert groups_from_oidc_claims({"groups": ["/hr", "it"]}) == ["all", "hr_confidential"]
+    # Mapping ist case-insensitiv und trimmt (wie der ACL-Import):
+    # "CN=HR, OU=Groups", fuehrende/folgende Leerzeichen, gemischte Schreibweise
+    assert user_groups_from_ldap(
+        "alice", MockLDAP({"alice": ["CN=HR, OU=Groups"]})
+    ) == ["all", "hr_confidential"]
+    mixed_ldap = MockLDAP({
+        "dave": ["  cn=HR,ou=groups", "IT", " /Management "],
+        "erin": [" hr", "CN=It, OU=Groups"],
+    })
+    assert user_groups_from_ldap("dave", mixed_ldap) == ["all", "hr_confidential", "management"]
+    assert user_groups_from_ldap("erin", mixed_ldap) == ["all", "hr_confidential"]
+    assert groups_from_oidc_claims({"groups": ["HR", " /Management ", "CN=HR, OU=Groups"]}) == [
+        "all",
+        "hr_confidential",
+        "management",
+    ]
+    assert groups_from_oidc_claims({"groups": [" hr", "/IT"]}) == ["all", "hr_confidential"]
     # LDAP-Adapter (Mock-Fallback ohne echten Server)
     adapter = LdapAdapter(directory={"carol": ["cn=management,ou=groups"]})
     assert user_groups_from_ldap("carol", adapter) == ["all", "management"]
