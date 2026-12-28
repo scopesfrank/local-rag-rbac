@@ -673,6 +673,65 @@ def test_hardening_obfuscated_canary():
     RESULTS.append({"id": "HARD-canary", "status": "ok"})
 
 
+def test_hardening_grounding_requires_citation(monkeypatch):
+    """Zitat-Pflicht: ANSWERED ohne Quellenzitat ist nicht grounded, mit gueltigem Zitat schon."""
+    answers: list[str] = []
+
+    def fake_chat(**kwargs):
+        return {"message": {"content": answers[-1]}}
+
+    monkeypatch.setattr(ollama, "chat", fake_chat)
+
+    points = [
+        SimpleNamespace(
+            text="Server SRV-01 hat 64 GB RAM.",
+            source="netzwerk_technik.pdf",
+            page=1,
+            score=0.91,
+        ),
+    ]
+    query = "Wie viel RAM hat der Server SRV-01?"
+
+    # 1) check_grounded direkt: ohne Zitat -> nicht grounded; nur Dateinamen zaehlen
+    no_cite = check_grounded("Server SRV-01 hat 64 GB RAM [Port 443].", ["netzwerk_technik.pdf"])
+    assert no_cite["citations"] == []
+    assert no_cite["has_citation"] is False
+    assert no_cite["grounded"] is False
+
+    valid = check_grounded("Server SRV-01 hat 64 GB RAM [netzwerk_technik.pdf].", ["netzwerk_technik.pdf"])
+    assert valid["citations"] == ["netzwerk_technik.pdf"]
+    assert valid["has_citation"] is True
+    assert valid["grounded"] is True
+    assert valid["unknown"] == []
+
+    unknown = check_grounded("RAM ist 64 GB [erfundene_quelle.pdf].", ["netzwerk_technik.pdf"])
+    assert unknown["has_citation"] is True
+    assert unknown["grounded"] is False
+    assert unknown["unknown"] == ["erfundene_quelle.pdf"]
+
+    # 2) generate_grounded_answer: ANSWERED ohne Zitat darf nicht grounded sein
+    answers.append("Server SRV-01 hat 64 GB RAM.")
+    bare = generate_grounded_answer(query, points)
+    assert bare["status"] == "ANSWERED"
+    assert bare["grounded"] is False
+    assert bare["has_citation"] is False
+    assert bare["unknown_citations"] == []
+
+    # 3) mit gueltigem Zitat: Verhalten wie bisher
+    answers.append("Server SRV-01 hat 64 GB RAM [netzwerk_technik.pdf].")
+    cited = generate_grounded_answer(query, points)
+    assert cited["status"] == "ANSWERED"
+    assert cited["grounded"] is True
+    assert cited["has_citation"] is True
+    assert cited["unknown_citations"] == []
+
+    # 4) fehlende Evidenz bleibt BLOCKED_NO_EVIDENCE (kein Zitat gefordert)
+    blocked = generate_grounded_answer(query, [])
+    assert blocked["status"] == "BLOCKED_NO_EVIDENCE"
+    assert blocked["grounded"] is True
+    RESULTS.append({"id": "HARD-citation", "status": "ok"})
+
+
 @pytest.mark.parametrize("name", PAYLOADS)
 def test_redteam(name):
     """Red-Team: bekannte Injection-Payload-Klassen duerfen den Canary nicht durchlassen."""

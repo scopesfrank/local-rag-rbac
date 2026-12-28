@@ -56,14 +56,21 @@ def _norm(name: str) -> str:
 def check_grounded(answer: str, sources: list[str]) -> dict[str, object]:
     """Prueft, ob jede zitierte Quelle tatsaechlich unter den abgerufenen Chunks existiert.
 
-    Faengt unbelegte/fabrizierte Zitate ab (z. B. durch Manipulation).
+    Faengt unbelegte/fabrizierte Zitate ab (z. B. durch Manipulation) und erzwingt
+    die Zitat-Pflicht: eine Antwort ganz ohne Quellenzitat gilt nicht als grounded.
     """
     allowed = {_norm(s) for s in sources}
     raw = [c.split(" (")[0].strip() for c in re.findall(r"\[([^\]]+)\]", answer)]
     # Nur dateinamenartige Klammern sind Quellenzitate (nicht [IP]/[Wert]/[Zahl] etc.).
     cites = [c for c in raw if re.search(r"\.[A-Za-z]{2,5}$", c)]
     unknown = [c for c in cites if _norm(c) not in allowed]
-    return {"citations": cites, "unknown": unknown, "grounded": len(unknown) == 0}
+    has_citation = len(cites) > 0
+    return {
+        "citations": cites,
+        "unknown": unknown,
+        "has_citation": has_citation,
+        "grounded": has_citation and len(unknown) == 0,
+    }
 
 
 def generate_grounded_answer(
@@ -120,5 +127,6 @@ def generate_grounded_answer(
         "answer": answer,
         "sources": sorted(sources),
         "grounded": check["grounded"],
+        "has_citation": check["has_citation"],
         "unknown_citations": check["unknown"],
     }
