@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `gate_bridge.py`: requests through the OpenAI-compatible bridge are written to the retrieval
+  audit log. `audit_user` is the OpenAI request field `user`, or a stable per-role pseudo-user
+  (`bridge:<model>`, e.g. `bridge:rag-gate-hr`) when the field is absent; the audit path stays
+  `audit.DEFAULT_PATH` unless the environment variable `RAG_AUDIT_PATH` overrides it. Unit tests
+  `test_gate_bridge_writes_retrieval_audit` and `test_gate_bridge_audit_falls_back_to_role_user`
+  prove the audit row (user, groups, query, retrieved) via a temporary audit path.
 - `hardening.py` (stdlib only): `sanitize_query(query, max_len=2000)` removes control/format
   and zero-width characters, collapses whitespace and bounds the length; `detect_injection(text)`
   is a case-insensitive pattern heuristic that returns flag names only (never blocks);
@@ -69,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `test_iam_ldap3_missing`, `test_iam_auth_audit`, `test_tenant_isolation`.
 
 ### Changed
+- README (EN/DE) and `SECURITY.md` no longer list the gate-bridge audit as a known limitation;
+  both READMEs document the bridge audit record (`user` field / `bridge:<model>` fallback) and
+  the `RAG_AUDIT_PATH` override, and count six bridge tests.
 - `generate.py` and `store.py` read model, context, GPU, `top_k` and `min_score` at runtime via
   `load_config()`; the module constants `GEN_MODEL`, `EMBED_MODEL` and `MIN_SCORE` remain as
   compatibility values, and existing two-argument calls behave identically under the default `4gb`

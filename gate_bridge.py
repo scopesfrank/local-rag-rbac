@@ -25,6 +25,10 @@ Only the HTTP layer is standard library; the gate itself is the project code
 (``store.py`` / ``generate.py``), so the bridge cannot drift from the tested
 pipeline.
 
+Every gate request is written to the retrieval audit log: the audit user is the
+OpenAI request field ``user`` (fallback: ``bridge:<model>``), the audit path is
+``audit.DEFAULT_PATH`` unless ``RAG_AUDIT_PATH`` overrides it.
+
 Run:
 
     python gate_bridge.py --host [IP] --port 8099
@@ -33,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +53,24 @@ ROLE_MAP: dict[str, list[str]] = {
 }
 
 STORE = None  # set in main(); the indexed Qdrant store
+
+# Die Audit-Ziel-Datei kommt aus dem Auftragsfeld "user" (OpenAI) bzw. einem
+# stabilen Pseudo-User aus der Rolle; der Pfad ist der audit-Default
+# (audit/retrieval.jsonl), optional per RAG_AUDIT_PATH ueberschreibbar.
+AUDIT_PATH_ENV = "RAG_AUDIT_PATH"
+
+
+def audit_path_from_env() -> str | None:
+    """Audit-Datei aus RAG_AUDIT_PATH, sonst None (= audit.DEFAULT_PATH)."""
+    return os.environ.get(AUDIT_PATH_ENV) or None
+
+
+def audit_user_for(req: dict, model: str) -> str:
+    """Auftragsfeld 'user' des OpenAI-Requests, sonst Pseudo-User der Rolle."""
+    raw = req.get("user")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return f"bridge:{model}"
 
 
 def build_store():
@@ -120,7 +143,11 @@ class GateHandler(BaseHTTPRequestHandler):
 
         from generate import generate_grounded_answer
 
-        hits = STORE.retrieve_secure(query, groups)
+        hits = STORE.retrieve_secure(
+            query, groups,
+            audit_user=audit_user_for(req, model),
+            audit_path=audit_path_from_env(),
+        )
         result = generate_grounded_answer(query, hits)
 
         self._send(200, {

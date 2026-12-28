@@ -48,5 +48,3 @@ Please report suspected vulnerabilities **privately** - do not open a public iss
   are future work. See the README "Known limitations" section.
 - `tenant` is a caller parameter of `store.retrieve_secure`; binding it to the authenticated
   identity is up to the SSO/gateway layer.
-- The OpenAI-compatible bridge (`gate_bridge.py`) calls `retrieve_secure` without `audit_user`,
-  so requests through the bridge path are not written to the retrieval audit log.

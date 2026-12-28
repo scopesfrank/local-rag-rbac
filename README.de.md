@@ -195,14 +195,15 @@ python gate_bridge.py --port 8099
 
 Das RBAC-Recht wird ueber die **Modell-ID** gewaehlt (`rag-gate-all` = nur oeffentlich, `rag-gate-hr` = + `hr_confidential`, `rag-gate-management` = + `management`), das Frontend schaltet Rechte also ohne Sonder-Header. Open Notebook ueber [`deploy/open-notebook/docker-compose.yml`](deploy/open-notebook/docker-compose.yml) starten, die Bridge als **OpenAI-compatible**-Provider eintragen (Base URL `http://host.docker.internal:8099/v1`) und chatten - das Gate blockt oder antwortet genau wie in der Pipeline.
 
-`test_open_notebook_gate.py` prueft das: vier Bridge-Tests, die **ohne Docker** laufen (RBAC-Pre-Filter + Fail-Closed-Gate ueber HTTP) plus ein End-to-End-Open-Notebook-Test, der **uebersprungen** wird, solange `OPEN_NOTEBOOK_URL` nicht erreichbar ist.
+Jede Bridge-Anfrage wird ins Retrieval-Audit-Log (`audit/retrieval.jsonl`) geschrieben: das OpenAI-Request-Feld `user` wird der Audit-User, ohne es wird ein stabiler Pseudo-User je Rolle geloggt (`bridge:<model>`, z. B. `bridge:rag-gate-hr`); der Audit-Pfad ist per `RAG_AUDIT_PATH` überschreibbar.
+
+`test_open_notebook_gate.py` prueft das: sechs Bridge-Tests, die **ohne Docker** laufen (RBAC-Pre-Filter + Fail-Closed-Gate ueber HTTP, inklusive Audit-Zeile) plus ein End-to-End-Open-Notebook-Test, der **uebersprungen** wird, solange `OPEN_NOTEBOOK_URL` nicht erreichbar ist.
 
 ## Bekannte Grenzen & nächste Schritte
 
 - **Chunk-ACL-Quelle:** Quell-ACL-Import (SharePoint/Confluence) ist über `acl_source.py` und `chunks_from_manifest` umgesetzt; der Beispiel-Datensatz nutzt einen Confluence-Export. Der Marker `[VERTRAULICH]` bleibt nur als Fallback, und Live-API-Fetcher sind nicht Teil der automatisierten Tests (kein Netz).
 - **Größere Modelle:** `qwen2.5:3b` ist dem 4-GB-VRAM geschuldet. Mit mehr VRAM besseres Reasoning/Zitat-Treue per reinem Konfigurationswechsel über `RAG_PROFILE` (`12gb` / `24gb` / `48gb`-Profile in `rag_config.py`, größeres Qwen, weiterhin `bge-m3`); Qualitätsgewinne auf größeren GPUs sind in diesem Repository nicht gemessen.
 - **IAM-Anbindung:** `iam.py` bringt einen `LdapAdapter` (optionaler `ldap3`-Bind, injizierbare `connection_factory`, Escaping der fünf reservierten RFC-4515-Zeichen, Validierung von `user_attr`/`group_attr`), Keycloak-/OIDC-Claim-Mapping, Mandanten-Trennung in `store.retrieve_secure` und Auth-/Retrieval-Audit-Logging. Der LDAP-Adapter und das OIDC-Claim-Mapping sind implementiert und unit-getestet; ein Live-Bind gegen ein echtes Verzeichnis ist nicht Teil der Tests (kein Netz, `ldap3` nicht installiert), und die Token-Validierung für Keycloak bleibt beim aufrufenden SSO-Layer.
-- **Bridge-Audit:** `gate_bridge.py` ruft `retrieve_secure` ohne `audit_user` auf; Anfragen über den OpenAI-kompatiblen Bridge-Pfad landen daher nicht im Retrieval-Audit-Log.
 - **Angriffs-Härtung (Injection/Flooding):** Query-Sanitizing, reine Flags-Injection-Heuristik (Flags werden als `injection_flags` im Retrieval-Audit protokolliert, nicht geblockt), Roh-Query-Länge (`query_raw_len`) im Audit-Record, Zero-Width-/Format-obfuskierte Marker-Redaktion, Retrieval-Anomalie-Kennzahlen (Audit-Log) und Near-Duplicate-Dedup sind umgesetzt; die Red-Team-Suite deckt sechs feste Payload-Klassen ab. Weiterführend: ein adaptiver Angreifer, der auf die Heuristik reagiert, Blockieren/Eskalation bei Anomalie-Flags und eine breitere False-Positive-Auswertung (die Heuristik blockt nicht).
 
 ##

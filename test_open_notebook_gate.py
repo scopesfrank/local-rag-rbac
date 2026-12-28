@@ -86,11 +86,17 @@ def bridge():
         httpd.server_close()
 
 
-def _chat(base: str, model: str, message: str) -> dict:
-    status, body = _http("POST", f"{base}/v1/chat/completions",
-                         {"model": model, "messages": [{"role": "user", "content": message}]})
+def _chat(base: str, model: str, message: str, **extra) -> dict:
+    payload = {"model": model, "messages": [{"role": "user", "content": message}]}
+    payload.update(extra)
+    status, body = _http("POST", f"{base}/v1/chat/completions", payload)
     assert status == 200, f"chat completion failed: {status} {body}"
     return body
+
+
+def _audit_records(log: Path) -> list[dict]:
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
 
 
 # --- 1. Bridge-Ebene ---------------------------------------------------------
@@ -116,6 +122,35 @@ def test_gate_answers_confidential_with_rights(bridge):
 def test_gate_answers_public_query(bridge):
     body = _chat(bridge["base"], "rag-gate-all", PUBLIC_QUERY)
     assert body["gate"]["status"] == "ANSWERED"
+
+
+def test_gate_bridge_writes_retrieval_audit(bridge, tmp_path, monkeypatch):
+    """Ein Bridge-Request landet im Retrieval-Audit (User aus dem Request)."""
+    log = tmp_path / "retrieval.jsonl"
+    monkeypatch.setenv("RAG_AUDIT_PATH", str(log))
+    body = _chat(bridge["base"], "rag-gate-hr", HR_QUERY, user="alice.sso")
+    assert body["gate"]["status"] == "ANSWERED"
+
+    records = _audit_records(log)
+    assert len(records) == 1, f"erwartet genau eine Audit-Zeile: {records}"
+    rec = records[0]
+    assert rec["user"] == "alice.sso"
+    assert rec["groups"] == ["all", "hr_confidential"]
+    assert rec["query"] == HR_QUERY
+    assert any("hr_gehaltsrichtlinie" in r["source"] for r in rec["retrieved"])
+
+
+def test_gate_bridge_audit_falls_back_to_role_user(bridge, tmp_path, monkeypatch):
+    """Ohne Request-Feld 'user' wird der stabile Pseudo-User der Rolle geloggt."""
+    log = tmp_path / "retrieval.jsonl"
+    monkeypatch.setenv("RAG_AUDIT_PATH", str(log))
+    body = _chat(bridge["base"], "rag-gate-all", PUBLIC_QUERY)
+    assert body["gate"]["status"] == "ANSWERED"
+
+    records = _audit_records(log)
+    assert len(records) == 1, f"erwartet genau eine Audit-Zeile: {records}"
+    assert records[0]["user"] == "bridge:rag-gate-all"
+    assert records[0]["groups"] == ["all"]
 
 
 # --- 2. Open-Notebook-Ebene (nur mit laufendem Open Notebook) ---------------
