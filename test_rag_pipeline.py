@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 import warnings
 from dataclasses import FrozenInstanceError
@@ -638,6 +639,35 @@ def test_audit_logging(store, tmp_path):
     assert all("source" in r and "acl" in r for r in rec["retrieved"])
     assert datetime.fromisoformat(rec["ts"]).tzinfo is not None
     RESULTS.append({"id": "AUDIT1", "status": "ok", "entries": 1})
+
+
+def test_audit_logging_threadsafe(tmp_path):
+    """Audit-Append ist thread-safe: 20 Threads x 10 Records = 200 gueltige JSON-Zeilen."""
+    log = tmp_path / "threaded.jsonl"
+    n_threads, per_thread = 20, 10
+    errors: list[BaseException] = []
+
+    def worker(tid: int) -> None:
+        try:
+            for i in range(per_thread):
+                log_retrieval(
+                    f"user{tid}", ["all"], f"q-{tid}-{i}", [], path=log,
+                )
+        except BaseException as exc:  # noqa: BLE001 - Fehler im Thread sichtbar machen
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(t,)) for t in range(n_threads)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors, f"Thread-Fehler: {errors!r}"
+    lines = [ln for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(lines) == n_threads * per_thread, f"erwartet 200 Zeilen, erhalten {len(lines)}"
+    records = [json.loads(ln) for ln in lines]
+    assert all(isinstance(r.get("user"), str) and r.get("query") for r in records)
+    RESULTS.append({"id": "AUDIT-threadsafe", "status": "ok", "entries": len(records)})
 
 
 # --- Angriffs-Hardening (ohne Ollama, ohne Netz) -----------------------------

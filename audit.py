@@ -11,12 +11,18 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 DEFAULT_PATH = Path(__file__).parent / "audit" / "retrieval.jsonl"
 DEFAULT_AUTH_PATH = Path(__file__).parent / "audit" / "auth.jsonl"
+
+# Schuetzt Oeffnen und Schreiben in _append: gate_bridge.py laeuft im
+# ThreadingHTTPServer, parallele Request-Threads wuerden sonst gleichzeitig in
+# dieselbe Datei schreiben (verschraenkte / ungueltige JSON-Zeilen).
+_APPEND_LOCK = threading.Lock()
 
 
 def _now_iso() -> str:
@@ -26,8 +32,10 @@ def _now_iso() -> str:
 
 def _append(record: dict[str, Any], target: Path) -> dict[str, Any]:
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    with _APPEND_LOCK:
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(line)
     return record
 
 
