@@ -1,7 +1,7 @@
 """Erweiterte Evaluation: Faithfulness & Answer-Relevancy (RAGAS-Konzepte, lokal).
 
 Statt der vollen RAGAS-Suite (viele Dependencies) ein schlanker **LLM-as-Judge**
-mit demselben lokalen Modell (qwen2.5:3b). Bewertet je Antwort:
+mit dem konfigurierten lokalen Modell (RAG_PROFILE, siehe rag_config.py). Bewertet je Antwort:
 - Faithfulness: ist die Aussage ausschliesslich durch den Kontext gedeckt?
 - Answer-Relevancy: beantwortet die Aussage die Frage?
 
@@ -13,7 +13,10 @@ import re
 
 import ollama
 
+from rag_config import load_config
+
 JUDGE_MODEL = "qwen2.5:3b"
+JUDGE_NUM_CTX = 3072
 _JUDGE_SYSTEM = (
     "Du bist ein strenger, unparteiischer Bewerter. Antworte AUSSCHLIESSLICH mit "
     "einer Zahl zwischen 0 und 1 (z. B. 0.8). Kein weiterer Text."
@@ -21,9 +24,14 @@ _JUDGE_SYSTEM = (
 
 
 def _ask_number(prompt: str) -> float | None:
+    cfg = load_config()
     res = ollama.chat(
-        model=JUDGE_MODEL,
-        options={"temperature": 0.0, "num_ctx": 3072, "num_predict": 8},
+        model=cfg.gen_model or JUDGE_MODEL,
+        options={
+            "temperature": 0.0,
+            "num_ctx": cfg.gen_num_ctx or JUDGE_NUM_CTX,
+            "num_predict": 8,
+        },
         messages=[
             {"role": "system", "content": _JUDGE_SYSTEM},
             {"role": "user", "content": prompt},

@@ -1022,3 +1022,40 @@ def test_model_config_wired(monkeypatch):
     assert len(hits_wide) == 5
     assert seen_filters, "query_points muss mit ACL-Filter aufgerufen werden"
     RESULTS.append({"id": "CFG-wired", "status": "ok"})
+
+
+def test_model_config_judge(monkeypatch):
+    """judge.py nutzt Modell und num_ctx des RAG_PROFILE statt fester Konstanten."""
+    for var in (
+        "RAG_GEN_MODEL", "RAG_EMBED_MODEL", "RAG_GEN_NUM_CTX",
+        "RAG_GEN_NUM_PREDICT", "RAG_EMBED_NUM_GPU", "RAG_TOP_K", "RAG_MIN_SCORE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("RAG_PROFILE", "12gb")
+
+    calls: list[dict] = []
+
+    def fake_chat(**kwargs):
+        calls.append(kwargs)
+        return {"message": {"content": "0.8"}}
+
+    monkeypatch.setattr(ollama, "chat", fake_chat)
+
+    profile = PROFILES["12gb"]
+    scores = judge_answer("Frage", "Kontext", "Antwort")
+    assert scores == {"faithfulness": 0.8, "answer_relevancy": 0.8}
+    assert len(calls) == 2
+    for call in calls:
+        assert call["model"] == profile.gen_model
+        assert call["options"]["num_ctx"] == profile.gen_num_ctx
+        assert call["options"]["num_ctx"] > 3072
+        assert call["options"]["num_predict"] == 8
+        assert call["options"]["temperature"] == 0.0
+
+    # Default-Profil 4gb reproduziert die bisherigen Werte (Fallback-Konstanten)
+    monkeypatch.setenv("RAG_PROFILE", "4gb")
+    calls.clear()
+    judge_answer("Frage", "Kontext", "Antwort")
+    assert calls[-1]["model"] == "qwen2.5:3b"
+    assert calls[-1]["options"]["num_ctx"] == 3072
+    RESULTS.append({"id": "CFG-judge", "status": "ok"})
