@@ -1,0 +1,12 @@
+# Ruff-Konfiguration fuer den statischen CI-Check (Job "lint" in ci.yml).
+# Regelsatz: Syntax-/Fehler-Regeln (E4, E7, E9), Pyflakes (F) und bugbear (B).
+
+extend-exclude = ["notebooks"]  # experimentelles Notebook, keine Projektquelle
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B"]
+
+[lint.per-file-ignores]
+# sys wird in store.py nicht mehr genutzt; die Datei liegt ausserhalb des
+# aktuellen Auftrags-Scopes, daher hier begruendet ignoriert.
+"store.py" = ["F401"]

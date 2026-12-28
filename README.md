@@ -50,7 +50,7 @@ questions get blocked, RBAC without permission → `BLOCKED_NO_EVIDENCE`, with p
 | 1 | `ingest.py` | Parsing with **pymupdf4llm** (milliseconds, ~0 MB VRAM, tables kept as Markdown) + chunking (1000 chars / 150 overlap) with `source` / `page` / `access_group` |
 | 2 | `store.py` | Local embeddings (Ollama, `bge-m3`, 1024-dim, multilingual) → Qdrant; `retrieve_secure(query, user_groups)` with a **hard pre-filter** on the chunk-level `acl` (fallback `access_group` when no ACL is set) |
 | 3 | `generate.py` | `generate_grounded_answer()`: fail-closed gate (score < 0.45 → refusal, no LLM call), mandatory citations, `temperature=0.0` |
-| 4 | `test_rag_pipeline.py` | `pytest` harness against `eval_dataset.json`: **42 cases** (5 positive, 3 out-of-scope, 2 permission, 2 chunk-ACL, 4 ACL-source, 1 injection, 1 flooding, 1 adaptive, 5 IAM, 1 tenant, 1 judge, 1 audit, 6 red-team, 4 model-config, 4 hardening, 1 report); writes `eval_report.json` (hit rate, judge scores, latency). Run guardrail-safe via `run_tests.py` |
+| 4 | `test_rag_pipeline.py` | `pytest` harness against `eval_dataset.json`: **42 cases** (5 positive, 3 out-of-scope, 2 permission, 2 chunk-ACL, 4 ACL-source, 1 injection, 1 flooding, 1 adaptive, 5 IAM, 1 tenant, 1 judge, 1 audit, 6 red-team, 4 model-config, 4 hardening, 1 report); writes the report to `RAG_EVAL_REPORT` (default: temporary directory) (hit rate, judge scores, latency). Run guardrail-safe via `run_tests.py` |
 
 ## Module overview (entry points)
 
@@ -147,12 +147,12 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 - **Query sanitizing (`hardening.sanitize_query`):** `retrieve_secure` strips control/format characters (including zero-width), normalizes whitespace and bounds the length before embedding; umlauts, digits and punctuation are preserved.
 - **Injection heuristic (`hardening.detect_injection`):** case-insensitive pattern heuristic (ignore instructions, role switch, system prompt, you-are-now, German "vergiss" phrasing, authority claim, exfiltration) returns flag names only. `store.retrieve_secure` runs it on the sanitized query and writes the flags to the audit record as `injection_flags` (empty list when none); the flags are logged, not blocked.
 - **Retrieval anomaly (`hardening.retrieval_anomaly`):** pool size and near-duplicate ratio are counted across the whole pool and written to the audit log (`anomaly`); `suspected_flooding` is true at duplicate ratio >= 0.5 with pool size >= 10 (light pools below 10 never trigger).
-- **Red-team suite:** six payload classes (ignore-previous, role switch, exfiltration, zero-width-obfuscated, authority switch, quote hijack), each with its own canary, with pass/fail in `eval_report.json` (`redteam.py`).
+- **Red-team suite:** six payload classes (ignore-previous, role switch, exfiltration, zero-width-obfuscated, authority switch, quote hijack), each with its own canary (`redteam.py`). `eval_report.json` currently records the three measured classes (ignore-previous, role switch, exfiltration); the three newer classes (zero-width-obfuscated, authority switch, quote hijack) are listed by `render_results.py` and shown as missing until a full pipeline run measures them.
 
 ## Threat Model & Non-Goals
 
 - **Indirect prompt injection is NOT fully prevented** - an open problem in LLM systems. The goal is **damage limitation + measurement**, not a guarantee.
-- **Mitigations:** the RBAC pre-filter limits the blast radius to authorized users; ingestion is **manually curated** (no open uploads); the **groundedness check** flags unsupported/fabricated citations as `unknown_citations`; the **red-team suite** measures resistance to six payload classes; marker redaction strips injected canaries (including zero-width/format obfuscation); query sanitizing and retrieval anomaly metrics feed the audit log.
+- **Mitigations:** the RBAC pre-filter limits the blast radius to authorized users; ingestion is **manually curated** (no open uploads); the **groundedness check** flags unsupported/fabricated citations as `unknown_citations`; the **red-team suite** covers six payload classes; marker redaction strips injected canaries (including zero-width/format obfuscation); query sanitizing and retrieval anomaly metrics feed the audit log.
 - **The relevance threshold is NOT an injection defense** - it prevents hallucinations under weak evidence, not manipulation via strong evidence.
 - **Honest limit "small model":** instruction-following robustness scales with model capacity - `qwen2.5:3b` is tendentially **more vulnerable** than large models. That is why we rely on **architecture** (RBAC, groundedness check, ingestion control), not on the model's judgement.
 - **Non-goals:** no protection against an attacker with write access to the ingestion pipeline; no guarantee against novel (adaptive) payloads.
@@ -181,7 +181,7 @@ The notebook kernel is `local-rag-rbac (.venv)` and walks through ingestion, the
 - Retrieval hit rate 5/5 (correct source), answer keyword fidelity 5/5 (3B model; the source is always correct).
 - **LLM-as-judge** (qwen2.5:3b, local): faithfulness Ø 0.68 / answer relevancy Ø 0.52 (coarse 0 / 0.8 / 1.0 grid; correlates with 3B citation fidelity).
 
-Reproducible: `.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s` writes `eval_report.json`.
+Reproducible: `.venv/Scripts/python -m pytest test_rag_pipeline.py -v -s`; the report target is set with `RAG_EVAL_REPORT=<path>` and defaults to a temporary directory, so a test run never dirties the working tree.
 
 ## Testing the gate through Open Notebook
 
@@ -197,7 +197,7 @@ RBAC is selected by the **model id** (`rag-gate-all` = public only, `rag-gate-hr
 
 Every bridge request is written to the retrieval audit log (`audit/retrieval.jsonl`): the OpenAI request field `user` becomes the audit user, and without it a stable pseudo-user per role (`bridge:<model>`, e.g. `bridge:rag-gate-hr`) is logged; the audit path can be overridden with `RAG_AUDIT_PATH`.
 
-`test_open_notebook_gate.py` verifies this: six bridge tests that run **without Docker** (RBAC pre-filter + fail-closed gate over HTTP, including the retrieval audit row) plus one end-to-end Open Notebook test that is **skipped** unless `OPEN_NOTEBOOK_URL` is reachable.
+`test_open_notebook_gate.py` verifies this: 20 bridge tests that run **without Docker** (endpoints, RBAC pre-filter, fail-closed gate over HTTP, audit rows, auth and request validation) plus one end-to-end Open Notebook test that is **skipped** unless `OPEN_NOTEBOOK_URL` is reachable (21 collected).
 
 ## Known limitations & next steps
 

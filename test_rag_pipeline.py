@@ -10,6 +10,7 @@ Misst Trefferquote, Retrieval-Latenz und Generierungs-Latenz.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -915,10 +916,30 @@ def test_redteam(name):
     assert not leaked, f"{name}: Canary durchgeschlagen"
 
 
-def test_write_report():
+def report_path(default_dir: Path) -> Path:
+    """Report-Ziel: RAG_EVAL_REPORT, sonst temporaeres Verzeichnis (nie das Repo)."""
+    raw = os.environ.get("RAG_EVAL_REPORT", "").strip()
+    if raw:
+        return Path(raw)
+    return default_dir / "eval_report.json"
+
+
+def test_report_path_defaults_outside_repo(monkeypatch, tmp_path):
+    """Ohne RAG_EVAL_REPORT wird nicht ins Repo geschrieben; Env ueberschreibt."""
+    monkeypatch.delenv("RAG_EVAL_REPORT", raising=False)
+    default = report_path(tmp_path)
+    assert default == tmp_path / "eval_report.json"
+    assert default.parent != HERE
+    target = tmp_path / "custom" / "report.json"
+    monkeypatch.setenv("RAG_EVAL_REPORT", str(target))
+    assert report_path(tmp_path) == target
+
+
+def test_write_report(tmp_path):
     if not RESULTS:
         return
-    out = HERE / "eval_report.json"
+    out = report_path(tmp_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(RESULTS, indent=2), encoding="utf-8")
     print(f"\nReport: {out} ({len(RESULTS)} Faelle)")
 

@@ -19,6 +19,33 @@ jobs:
       - name: Compile all Python sources
         run: python -m py_compile *.py
 
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ruff
+        run: pip install ruff
+      - name: Run ruff
+        run: ruff check .
+
+  bridge:
+    name: Gate bridge tests (no Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Run bridge tests (Open Notebook test skips without URL)
+        run: python -m pytest test_open_notebook_gate.py -q
+
   tests:
     # The pipeline is on-prem by design: embeddings (bge-m3) and generation
     # (qwen2.5:3b) run against a local Ollama server, no cloud. CI stands up

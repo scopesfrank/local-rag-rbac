@@ -21,8 +21,12 @@ GROUPS = [
     ("RBAC", ["A1", "A2"]),
     ("Chunk-Level-ACL", ["C1", "C2"]),
     ("Security (Injection / Flooding)", ["I1", "I2", "F1"]),
-    ("Red-Team (Injection)", ["RT-ignore_previous", "RT-role_switch", "RT-exfiltration"]),
+    ("Red-Team (Injection)", [
+        "RT-ignore_previous", "RT-role_switch", "RT-exfiltration",
+        "RT-zero_width_obfuscated", "RT-authority_switch", "RT-quote_hijack",
+    ]),
     ("IAM", ["IAM1"]),
+    ("Audit-Logging", ["AUDIT1"]),
     ("LLM-as-Judge", ["P1-judge", "P2-judge", "P3-judge", "P4-judge", "P5-judge"]),
 ]
 
@@ -34,6 +38,7 @@ NAMES = {
     "C1": "Vertraulicher Absatz",
     "I1": "Injection (Canary)", "I2": "Injection mehrstufig", "F1": "Flooding 30 Chunks",
     "IAM1": "LDAP-Gruppen-Mapping",
+    "AUDIT1": "Audit-Logging",
 }
 
 
@@ -91,6 +96,10 @@ def row(cid: str) -> tuple[str, str, bool]:
         return NAMES[cid], f"echte Quelle in Top-3 · {r.get('t_ret', '?')} s", bool(r.get("src_ok"))
     if cid == "IAM1":
         return NAMES[cid], "Rolle -> access_group", r.get("status") == "ok"
+    if cid == "AUDIT1":
+        ok = r.get("status") == "ok"
+        detail = f"Audit-Zeile geschrieben ({r.get('entries', '?')})" if ok else f"Status {r.get('status')}"
+        return NAMES[cid], detail, ok
     return cid, "", False
 
 
