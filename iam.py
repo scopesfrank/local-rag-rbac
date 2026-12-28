@@ -113,8 +113,10 @@ class LdapAdapter:
     Connection-Protokoll fuer ``connection_factory`` (ohne ldap3/Netz testbar):
       conn = connection_factory(server, bind_user, bind_password)
       conn.search(base_dn, search_filter, attributes=[group_attr]) -> list[entries]
+      conn.unbind()  # optional; sonst conn.close()
     Jede Entry liefert die Gruppenwerte unter ``group_attr`` (Attribut oder
-    Dict-Key, einzeln als str oder als Liste von str).
+    Dict-Key, einzeln als str oder als Liste von str). Die Verbindung wird nach
+    der Suche in jedem Fall geschlossen (auch bei Fehlern).
     Suchfilter: ``(<user_attr>=<escaped user>)`` mit den fuenf reservierten
     Zeichen nach RFC 4515 escaped.
 
@@ -169,15 +171,29 @@ class LdapAdapter:
             return [str(v) for v in value]
         return [str(value)]
 
+    @staticmethod
+    def _close(conn: Any) -> None:
+        """Verbindung schliessen: ``unbind()`` wenn vorhanden, sonst ``close()``."""
+        unbind = getattr(conn, "unbind", None)
+        if callable(unbind):
+            unbind()
+            return
+        close = getattr(conn, "close", None)
+        if callable(close):
+            close()
+
     def groups_of(self, user: str) -> list[str]:
         if not user or not str(user).strip():
             return []
         if self.server:
             search_filter = f"({self.user_attr}={_ldap_escape(str(user))})"
             conn = self._connect()
-            conn.search(self.base_dn, search_filter, attributes=[self.group_attr])
-            groups: list[str] = []
-            for entry in conn.entries or []:
-                groups.extend(self._entry_groups(entry, self.group_attr))
-            return groups
+            try:
+                conn.search(self.base_dn, search_filter, attributes=[self.group_attr])
+                groups: list[str] = []
+                for entry in conn.entries or []:
+                    groups.extend(self._entry_groups(entry, self.group_attr))
+                return groups
+            finally:
+                self._close(conn)
         return list(self._dir.get(user, []))

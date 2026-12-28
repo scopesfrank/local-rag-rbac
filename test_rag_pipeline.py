@@ -422,6 +422,7 @@ def test_iam_ldap_adapter_fake_connection():
     """LdapAdapter mit injizierter Connection-Factory (ohne ldap3, ohne Netz)."""
     searches: list[tuple] = []
     binds: list[tuple] = []
+    closes: list[str] = []
 
     class Entry:
         def __init__(self, member_of: list[str]) -> None:
@@ -435,6 +436,16 @@ def test_iam_ldap_adapter_fake_connection():
             searches.append((base_dn, search_filter, attributes))
             return True
 
+        def unbind(self):
+            closes.append("unbind")
+
+    class CloseOnlyConn(FakeConn):
+        """Kein unbind(), nur close() -> Fallback muss greifen."""
+        unbind = None
+
+        def close(self):
+            closes.append("close")
+
     def factory(server, user, password):
         binds.append((server, user, password))
         return FakeConn([Entry(["cn=hr,ou=groups", "cn=it,ou=groups"])])
@@ -447,26 +458,47 @@ def test_iam_ldap_adapter_fake_connection():
         connection_factory=factory,
     )
     assert adapter.groups_of("a*b(c)") == ["cn=hr,ou=groups", "cn=it,ou=groups"]
+    assert closes == ["unbind"]  # genau ein Close je Lookup
     assert binds == [("ldap://ldap.example", "svc", "bind-secret")]
     assert searches == [
         ("dc=example,dc=com", "(sAMAccountName=a\\2ab\\28c\\29)", ["memberOf"]),
     ]
+    closes.clear()
     assert user_groups_from_ldap("a*b(c)", adapter) == ["all", "hr_confidential"]
+    assert closes == ["unbind"]
 
-    # leere Nutzer / Treffer ohne Gruppen -> [] (kein Fehl-open, kein Bind)
+    # leere Nutzer / Treffer ohne Gruppen -> [] (kein Fehl-open, kein Bind, kein Close)
     binds.clear()
+    closes.clear()
     assert adapter.groups_of("") == []
     assert adapter.groups_of("   ") == []
     assert binds == []
+    assert closes == []
 
     def empty_factory(server, user, password):
-        return FakeConn([Entry([]), {}])
+        return CloseOnlyConn([Entry([]), {}])
 
     empty_adapter = LdapAdapter(
         server="ldap://ldap.example", base_dn="dc=example,dc=com",
         connection_factory=empty_factory,
     )
     assert empty_adapter.groups_of("alice") == []
+    assert closes == ["close"]  # Fallback ohne unbind()
+
+    # Fehler in search: Verbindung wird trotzdem geschlossen (finally)
+    closes.clear()
+
+    class FailingConn(FakeConn):
+        def search(self, base_dn, search_filter, attributes):
+            raise RuntimeError("ldap down")
+
+    failing_adapter = LdapAdapter(
+        server="ldap://ldap.example", base_dn="dc=example,dc=com",
+        connection_factory=lambda s, u, p: FailingConn([]),
+    )
+    with pytest.raises(RuntimeError):
+        failing_adapter.groups_of("alice")
+    assert closes == ["unbind"]
     RESULTS.append({"id": "IAM-LDAP", "status": "ok"})
 
 
