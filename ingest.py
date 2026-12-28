@@ -48,6 +48,30 @@ def _pages(file_path: str) -> list[tuple[int, str]]:
     return pages
 
 
+def _validate_acl_rules(rules: Any, source: str) -> list[dict[str, str]]:
+    """Validiert Chunk-ACL-Regeln: Liste von dicts mit nicht-leeren Strings ``match``/``group``.
+
+    Ungueltige Regeln brechen mit ValueError inklusive Quelle ab (kein KeyError/AttributeError
+    spaeter im Rendering-Pfad).
+    """
+    if not isinstance(rules, list):
+        raise ValueError(f"invalid acl rules from {source}: expected a list, got {type(rules).__name__}")
+    validated: list[dict[str, str]] = []
+    for idx, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            raise ValueError(
+                f"invalid acl rule #{idx} from {source}: expected an object, got {type(rule).__name__}"
+            )
+        for key in ("match", "group"):
+            value = rule.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"invalid acl rule #{idx} from {source}: '{key}' must be a non-empty string"
+                )
+        validated.append({"match": rule["match"], "group": rule["group"]})
+    return validated
+
+
 def _load_acl_rules(file_path: str) -> list[dict[str, str]]:
     """Liest optionale Chunk-ACL-Regeln aus dem Sidecar ``<datei>.acl.json``.
 
@@ -57,7 +81,10 @@ def _load_acl_rules(file_path: str) -> list[dict[str, str]]:
     sidecar = Path(str(file_path) + ".acl.json")
     if sidecar.exists():
         data = json.loads(sidecar.read_text(encoding="utf-8"))
-        return list(data.get("sections", []))
+        if not isinstance(data, dict):
+            raise ValueError(f"invalid acl sidecar {sidecar}: expected a JSON object")
+        sections = data.get("sections", [])
+        return _validate_acl_rules(sections, str(sidecar))
     return []
 
 
@@ -83,7 +110,11 @@ def parse_and_chunk(
     """
     markers = (restricted or {}).get("markers", [])
     restricted_group = (restricted or {}).get("group", access_group)
-    rules = acl_rules if acl_rules is not None else _load_acl_rules(file_path)
+    rules = (
+        _validate_acl_rules(acl_rules, f"acl_rules for {file_path}")
+        if acl_rules is not None
+        else _load_acl_rules(file_path)
+    )
     doc_acl = list(dict.fromkeys(str(g) for g in acl)) if acl else None
     deny_all = bool(doc_acl and DENY_GROUP in doc_acl)
     chunks: list[dict[str, Any]] = []

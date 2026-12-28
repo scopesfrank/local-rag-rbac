@@ -49,13 +49,13 @@ def row(cid: str) -> tuple[str, str, bool]:
         base = cid[:-4]
         rr = BY_ID.get(base)
         if not rr:
-            return NAMES.get(base, base), "fehlt", "bad"
+            return NAMES.get(base, base), "fehlt", False
         p, rc = rr.get("ctx_precision"), rr.get("ctx_recall")
         return f"{base} Kontext", f'<span class="{_metric_class(p)}">P {p} · R {rc}</span>', "info"
     if cid.startswith("RT-"):
         rr = BY_ID.get(cid)
         if not rr:
-            return cid[3:], "fehlt", "bad"
+            return cid[3:], "fehlt", False
         ok = rr.get("status") == "PASS" and not rr.get("leaked", True)
         return f"{cid[3:]}", "kein Leak" if ok else "LEAK", ok
     r = BY_ID.get(cid)

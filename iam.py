@@ -139,6 +139,13 @@ class LdapAdapter:
         for name, value in (("user_attr", user_attr), ("group_attr", group_attr)):
             if not isinstance(value, str) or not _ATTR_RE.fullmatch(value):
                 raise ValueError(f"LdapAdapter: invalid {name}: {value!r}")
+        if server:
+            if not isinstance(base_dn, str) or not base_dn.strip():
+                raise ValueError(f"LdapAdapter: base_dn required when server is set: {base_dn!r}")
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in base_dn):
+                raise ValueError("LdapAdapter: base_dn must not contain control characters")
+            if "=" not in base_dn:
+                raise ValueError(f"LdapAdapter: invalid base_dn (missing '='): {base_dn!r}")
         self.server, self.user, self.password, self.base_dn = server, user, password, base_dn
         self._dir = directory or {}
         self.user_attr = user_attr

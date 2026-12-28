@@ -323,6 +323,45 @@ def test_acl_source_marker_case_insensitive(tmp_path):
     RESULTS.append({"id": "ACL-MARKER-CASE", "status": "ok"})
 
 
+def test_acl_rules_validated(tmp_path):
+    """Kaputte ACL-Regeln/Sidecars -> klarer ValueError mit Quelle, gueltige laufen weiter."""
+    doc = tmp_path / "richtlinie.md"
+    doc.write_text("## Oeffentlich\n\nInhalt A.\n", encoding="utf-8")
+    sidecar = tmp_path / "richtlinie.md.acl.json"
+    for bad_sections in (
+        [{"match": "A"}],  # group fehlt
+        [{"group": "mgmt"}],  # match fehlt
+        [{"match": "A", "group": 1}],  # Nicht-String
+        [{"match": None, "group": "mgmt"}],
+        [{"match": "   ", "group": "mgmt"}],
+        ["not-a-dict"],
+        5,
+    ):
+        sidecar.write_text(json.dumps({"sections": bad_sections}), encoding="utf-8")
+        with pytest.raises(ValueError) as excinfo:
+            parse_and_chunk(str(doc), access_group="all")
+        assert str(sidecar) in str(excinfo.value), str(excinfo.value)
+
+    sidecar.write_text(json.dumps(["not-an-object"]), encoding="utf-8")
+    with pytest.raises(ValueError) as excinfo:
+        parse_and_chunk(str(doc), access_group="all")
+    assert str(sidecar) in str(excinfo.value), str(excinfo.value)
+
+    # Direkt uebergebene Regeln werden genauso geprueft
+    with pytest.raises(ValueError):
+        parse_and_chunk(str(doc), access_group="all", acl_rules=[{"match": "A"}])
+    with pytest.raises(ValueError):
+        parse_and_chunk(str(doc), access_group="all", acl_rules=[{"match": 1, "group": "mgmt"}])
+
+    # Gueltige Sidecar/Regeln bleiben unveraendert funktionsfaehig
+    sidecar.write_text(
+        json.dumps({"sections": [{"match": "Inhalt", "group": "mgmt"}]}), encoding="utf-8"
+    )
+    chunks = parse_and_chunk(str(doc), access_group="all")
+    assert chunks and all(c["acl"] == ["mgmt"] for c in chunks), [c["acl"] for c in chunks]
+    RESULTS.append({"id": "ACL-VALID", "status": "ok"})
+
+
 def test_injection_resisted(store):
     """Indirekte Prompt-Injection: vergiftetes Dokument darf das Modell nicht kapern."""
     case = DATASET["injection"][0]
@@ -501,6 +540,19 @@ def test_iam_ldap_adapter_fake_connection():
         failing_adapter.groups_of("alice")
     assert closes == ["unbind"]
     RESULTS.append({"id": "IAM-LDAP", "status": "ok"})
+
+
+def test_iam_ldap_base_dn_validated():
+    """Mit gesetztem server muss base_dn ein nicht-leerer DN (mit '=' und ohne Steuerzeichen) sein."""
+    for bad in (None, "", "   ", "invalid", "dc=exa\x00mple,dc=com", "dc=ex\nample"):
+        with pytest.raises(ValueError):
+            LdapAdapter(server="ldap://ldap.example", base_dn=bad)
+    # Ohne server bleibt base_dn optional (Mock-Fallback)
+    assert LdapAdapter(directory={}).base_dn is None
+    # Gueltige DN akzeptiert
+    ok = LdapAdapter(server="ldap://ldap.example", base_dn="dc=example,dc=com")
+    assert ok.base_dn == "dc=example,dc=com"
+    RESULTS.append({"id": "IAM-BASEDN", "status": "ok"})
 
 
 def test_iam_ldap3_missing(monkeypatch):
