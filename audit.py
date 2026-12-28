@@ -11,12 +11,17 @@ from __future__ import annotations
 
 import json
 import os
-import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 DEFAULT_PATH = Path(__file__).parent / "audit" / "retrieval.jsonl"
 DEFAULT_AUTH_PATH = Path(__file__).parent / "audit" / "auth.jsonl"
+
+
+def _now_iso() -> str:
+    """Zeitstempel in ISO-8601 mit Zeitzonen-Offset (immer UTC, +00:00)."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def _append(record: dict[str, Any], target: Path) -> dict[str, Any]:
@@ -47,7 +52,7 @@ def log_retrieval(
     """
     target = Path(path) if path else DEFAULT_PATH
     record: dict[str, Any] = {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "ts": _now_iso(),
         "user": user,
         "groups": sorted(groups),
         "tenant": tenant,
@@ -78,7 +83,7 @@ def log_auth(
     """Protokolliert einen Auth-/IAM-Vorgang ohne Passwoerter oder Tokens."""
     target = Path(path) if path else DEFAULT_AUTH_PATH
     record: dict[str, Any] = {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "ts": _now_iso(),
         "event": "auth",
         "user": user,
         "source": source,

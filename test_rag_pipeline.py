@@ -14,6 +14,7 @@ import sys
 import time
 import warnings
 from dataclasses import FrozenInstanceError
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -496,6 +497,7 @@ def test_iam_auth_audit(tmp_path):
         "ts", "event", "user", "source", "raw_groups", "access_groups", "tenant",
     }
     assert rec["event"] == "auth" and rec["user"] == "alice"
+    assert datetime.fromisoformat(rec["ts"]).tzinfo is not None
     assert rec["source"] == "ldap" and rec["tenant"] == "tenant-a"
     assert rec["raw_groups"] == ["cn=hr,ou=groups"]
     assert rec["access_groups"] == ["all", "hr_confidential"]
@@ -602,6 +604,7 @@ def test_audit_logging(store, tmp_path):
     rec = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
     assert rec["user"] == "alice" and rec["query"] and rec["n"] == len(hits)
     assert all("source" in r and "acl" in r for r in rec["retrieved"])
+    assert datetime.fromisoformat(rec["ts"]).tzinfo is not None
     RESULTS.append({"id": "AUDIT1", "status": "ok", "entries": 1})
 
 
