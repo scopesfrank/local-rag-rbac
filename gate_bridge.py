@@ -29,6 +29,14 @@ Every gate request is written to the retrieval audit log: the audit user is the
 OpenAI request field ``user`` (fallback: ``bridge:<model>``), the audit path is
 ``audit.DEFAULT_PATH`` unless ``RAG_AUDIT_PATH`` overrides it.
 
+Authentication: the bridge is open by default (no auth check). Set the
+environment variable ``GATE_BRIDGE_TOKEN`` to require a shared token on every
+endpoint; requests must then send ``Authorization: Bearer <token>`` (constant
+time comparison, HTTP 401 otherwise). Unknown model ids are rejected with
+HTTP 400, malformed request bodies (bad/negative/oversized Content-Length,
+non-object JSON, non-list messages) with HTTP 400. ``GET /health`` returns 503
+``{"status": "unready", "indexed": false}`` until the store is indexed.
+
 Run:
 
     python gate_bridge.py --host [IP] --port 8099
@@ -36,6 +44,7 @@ Run:
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import sys
@@ -58,6 +67,23 @@ STORE = None  # set in main(); the indexed Qdrant store
 # stabilen Pseudo-User aus der Rolle; der Pfad ist der audit-Default
 # (audit/retrieval.jsonl), optional per RAG_AUDIT_PATH ueberschreibbar.
 AUDIT_PATH_ENV = "RAG_AUDIT_PATH"
+
+# Optionaler Shared-Token: ohne GATE_BRIDGE_TOKEN bleibt die Bridge offen wie
+# bisher; mit Token verlangt jeder Endpunkt Authorization: Bearer <token>.
+AUTH_TOKEN_ENV = "GATE_BRIDGE_TOKEN"
+MAX_BODY_BYTES = 1024 * 1024  # 1 MiB Request-Obergrenze
+
+
+def _message_text(content) -> str:
+    """Query-Text aus message.content: str direkt, OpenAI-Teileliste konkateniert."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            part["text"] for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+    return ""
 
 
 def audit_path_from_env() -> str | None:
@@ -97,13 +123,36 @@ class GateHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _require_auth(self) -> bool:
+        """Shared-Token pruefen; ohne GATE_BRIDGE_TOKEN bleibt die Bridge offen."""
+        token = os.environ.get(AUTH_TOKEN_ENV)
+        if not token:
+            return True
+        header = self.headers.get("Authorization") or ""
+        scheme, _, presented = header.partition(" ")
+        ok = scheme.lower() == "bearer" and hmac.compare_digest(
+            presented.strip().encode("utf-8"), token.encode("utf-8")
+        )
+        if not ok:
+            self._send(401, {"error": "unauthorized"})
+        return ok
+
     def do_GET(self):  # noqa: N802
+        if not self._require_auth():
+            return
         if self.path.startswith("/health"):
-            self._send(200, {
-                "status": "ok",
-                "indexed": STORE is not None,
-                "roles": list(ROLE_MAP),
-            })
+            if STORE is None:
+                self._send(503, {
+                    "status": "unready",
+                    "indexed": False,
+                    "roles": list(ROLE_MAP),
+                })
+            else:
+                self._send(200, {
+                    "status": "ok",
+                    "indexed": True,
+                    "roles": list(ROLE_MAP),
+                })
         elif self.path.startswith("/v1/models"):
             self._send(200, {
                 "object": "list",
@@ -116,27 +165,56 @@ class GateHandler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not found"})
 
     def do_POST(self):  # noqa: N802
+        if not self._require_auth():
+            return
         if not self.path.startswith("/v1/chat/completions"):
             self._send(404, {"error": "not found"})
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
+        raw_length = self.headers.get("Content-Length")
+        try:
+            length = int(raw_length) if raw_length not in (None, "") else 0
+        except (TypeError, ValueError):
+            self._send(400, {"error": f"invalid Content-Length: {raw_length!r}"})
+            return
+        if length < 0:
+            self._send(400, {"error": "negative Content-Length"})
+            return
+        if length > MAX_BODY_BYTES:
+            self._send(400, {"error": f"request body too large (max {MAX_BODY_BYTES} bytes)"})
+            return
+
         raw = self.rfile.read(length) if length else b"{}"
         try:
             req = json.loads(raw or b"{}")
         except Exception as exc:  # noqa: BLE001
             self._send(400, {"error": f"bad json: {exc}"})
             return
+        if not isinstance(req, dict):
+            self._send(400, {"error": "request body must be a JSON object"})
+            return
 
-        model = req.get("model") or "rag-gate-all"
-        messages = req.get("messages") or []
+        model = req.get("model")
+        if model is None:
+            model = "rag-gate-all"
+        if not isinstance(model, str) or model not in ROLE_MAP:
+            self._send(400, {"error": f"unknown model: {model!r}"})
+            return
+
+        messages = req.get("messages")
+        if messages is None:
+            messages = []
+        if not isinstance(messages, list) or any(not isinstance(m, dict) for m in messages):
+            self._send(400, {"error": "messages must be a list of objects"})
+            return
+
         query = ""
         for m in reversed(messages):
             if m.get("role") == "user":
-                query = m.get("content") or ""
+                query = _message_text(m.get("content"))
                 break
 
-        groups = ROLE_MAP.get(model, ["all"])
+        groups = ROLE_MAP[model]
         if STORE is None:
             self._send(503, {"error": "store not indexed yet"})
             return

@@ -18,11 +18,13 @@ Die Bridge ruft die *echte* Pipeline auf (``store.retrieve_secure`` +
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import socket
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -40,10 +42,13 @@ PUBLIC_QUERY = "Auf welchem Port erlaubt die Firewall HTTPS?"
 
 
 # --- HTTP-Helfer (nur Standardbibliothek) -----------------------------------
-def _http(method: str, url: str, payload: dict | None = None, timeout: int = 180):
+def _http(method: str, url: str, payload: dict | None = None, timeout: int = 180,
+          headers: dict | None = None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, method=method,
-                                 headers={"Content-Type": "application/json"})
+    hdrs = {"Content-Type": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", "replace")
@@ -54,6 +59,24 @@ def _http(method: str, url: str, payload: dict | None = None, timeout: int = 180
             return exc.code, json.loads(body)
         except json.JSONDecodeError:
             return exc.code, {"raw": body}
+
+
+def _raw_post(base: str, path: str, body: bytes, headers: dict | None = None):
+    """POST mit frei waehlbaren Headern (fuer kaputte Content-Length-Werte)."""
+    parts = urllib.parse.urlsplit(base)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
+    try:
+        hdrs = {"Content-Type": "application/json"}
+        hdrs.update(headers or {})
+        conn.request("POST", path, body=body, headers=hdrs)
+        resp = conn.getresponse()
+        text = resp.read().decode("utf-8", "replace")
+        try:
+            return resp.status, (json.loads(text) if text else {})
+        except json.JSONDecodeError:
+            return resp.status, {"raw": text}
+    finally:
+        conn.close()
 
 
 def _free_port() -> int:
@@ -151,6 +174,153 @@ def test_gate_bridge_audit_falls_back_to_role_user(bridge, tmp_path, monkeypatch
     assert len(records) == 1, f"erwartet genau eine Audit-Zeile: {records}"
     assert records[0]["user"] == "bridge:rag-gate-all"
     assert records[0]["groups"] == ["all"]
+
+
+# --- Befund #73: unbekannte Modell-ID -> 400 statt Fallback auf ["all"] -----
+def test_unknown_model_returns_400(bridge):
+    status, body = _http("POST", f"{bridge['base']}/v1/chat/completions", {
+        "model": "rag-gate-unknown",
+        "messages": [{"role": "user", "content": PUBLIC_QUERY}],
+    })
+    assert status == 400
+    assert "unknown model" in body["error"]
+
+
+def test_non_string_model_returns_400(bridge):
+    # Liste waere als dict-Key unhashbar und frueher mit 500 gescheitert.
+    status, body = _http("POST", f"{bridge['base']}/v1/chat/completions", {
+        "model": ["rag-gate-all"],
+        "messages": [{"role": "user", "content": PUBLIC_QUERY}],
+    })
+    assert status == 400
+    assert "unknown model" in body["error"]
+
+
+# --- Befund #74: optionaler Shared-Token ------------------------------------
+TEST_TOKEN = "test-bridge-token"
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": "Bearer " + token}
+
+
+def test_auth_enforced_when_token_set(bridge, monkeypatch):
+    monkeypatch.setenv("GATE_BRIDGE_TOKEN", TEST_TOKEN)
+
+    # ohne Header -> 401 auf allen Endpunkten
+    status, _ = _http("GET", f"{bridge['base']}/health")
+    assert status == 401
+    status, _ = _http("GET", f"{bridge['base']}/v1/models")
+    assert status == 401
+    status, _ = _http("POST", f"{bridge['base']}/v1/chat/completions", {
+        "model": "rag-gate-all",
+        "messages": [{"role": "user", "content": PUBLIC_QUERY}],
+    })
+    assert status == 401
+
+    # falsches Token -> 401
+    status, _ = _http("GET", f"{bridge['base']}/v1/models",
+                      headers=_bearer("wrong-" + TEST_TOKEN))
+    assert status == 401
+    status, _ = _http("GET", f"{bridge['base']}/v1/models",
+                      headers={"Authorization": "Basic " + TEST_TOKEN})
+    assert status == 401
+
+    # gueltiges Token -> 200
+    auth = _bearer(TEST_TOKEN)
+    status, _ = _http("GET", f"{bridge['base']}/v1/models", headers=auth)
+    assert status == 200
+    status, body = _http("POST", f"{bridge['base']}/v1/chat/completions", {
+        "model": "rag-gate-all",
+        "messages": [{"role": "user", "content": PUBLIC_QUERY}],
+    }, headers=auth)
+    assert status == 200
+    assert body["gate"]["status"] == "ANSWERED"
+
+
+def test_auth_open_when_token_unset(bridge, monkeypatch):
+    monkeypatch.delenv("GATE_BRIDGE_TOKEN", raising=False)
+    status, _ = _http("GET", f"{bridge['base']}/health")
+    assert status == 200
+    status, _ = _http("GET", f"{bridge['base']}/v1/models")
+    assert status == 200
+
+
+# --- Befund #75: /health ohne Index -> 503 ----------------------------------
+def test_health_unready_without_store(bridge, monkeypatch):
+    monkeypatch.setattr(gate_bridge, "STORE", None)
+    status, body = _http("GET", f"{bridge['base']}/health")
+    assert status == 503
+    assert body["status"] == "unready"
+    assert body["indexed"] is False
+
+
+def test_health_ok_with_store(bridge):
+    status, body = _http("GET", f"{bridge['base']}/health")
+    assert status == 200
+    assert body["status"] == "ok"
+    assert body["indexed"] is True
+
+
+# --- Befund #76: Content-Length- und messages-Validierung -------------------
+def test_invalid_content_length_returns_400(bridge):
+    status, body = _raw_post(bridge["base"], "/v1/chat/completions", b"{}",
+                             {"Content-Length": "abc"})
+    assert status == 400
+    assert "Content-Length" in body["error"]
+
+
+def test_negative_content_length_returns_400(bridge):
+    status, body = _raw_post(bridge["base"], "/v1/chat/completions", b"{}",
+                             {"Content-Length": "-5"})
+    assert status == 400
+    assert "negative" in body["error"]
+
+
+def test_oversized_content_length_returns_400(bridge):
+    status, body = _raw_post(bridge["base"], "/v1/chat/completions", b"{}",
+                             {"Content-Length": str(gate_bridge.MAX_BODY_BYTES + 1)})
+    assert status == 400
+    assert "too large" in body["error"]
+
+
+def test_bad_json_returns_400(bridge):
+    status, _ = _raw_post(bridge["base"], "/v1/chat/completions", b"{not json")
+    assert status == 400
+
+
+def test_non_object_body_returns_400(bridge):
+    status, body = _raw_post(bridge["base"], "/v1/chat/completions",
+                             json.dumps([1, 2, 3]).encode("utf-8"))
+    assert status == 400
+    assert "JSON object" in body["error"]
+
+
+def test_messages_not_a_list_returns_400(bridge):
+    status, body = _http("POST", f"{bridge['base']}/v1/chat/completions", {
+        "model": "rag-gate-all",
+        "messages": {"role": "user", "content": PUBLIC_QUERY},
+    })
+    assert status == 400
+    assert "messages" in body["error"]
+
+
+def test_messages_entry_not_object_returns_400(bridge):
+    status, body = _http("POST", f"{bridge['base']}/v1/chat/completions", {
+        "model": "rag-gate-all",
+        "messages": [{"role": "user", "content": PUBLIC_QUERY}, "oops"],
+    })
+    assert status == 400
+    assert "messages" in body["error"]
+
+
+def test_query_extracts_openai_content_parts(bridge):
+    status, body = _http("POST", f"{bridge['base']}/v1/chat/completions", {
+        "model": "rag-gate-all",
+        "messages": [{"role": "user", "content": [{"type": "text", "text": PUBLIC_QUERY}]}],
+    })
+    assert status == 200
+    assert body["gate"]["status"] == "ANSWERED"
 
 
 # --- 2. Open-Notebook-Ebene (nur mit laufendem Open Notebook) ---------------
