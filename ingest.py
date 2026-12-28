@@ -97,10 +97,11 @@ def parse_and_chunk(
                     chunk_acl = [DENY_GROUP]
                 else:
                     groups: set[str] = set()
-                    if any(m in text for m in markers):
+                    text_lower = text.lower()
+                    if any(str(m).lower() in text_lower for m in markers):
                         groups.add(restricted_group)
                     for rule in rules:
-                        if rule["match"].lower() in text.lower():
+                        if rule["match"].lower() in text_lower:
                             groups.add(rule["group"])
                     if groups:
                         chunk_acl = sorted(groups)

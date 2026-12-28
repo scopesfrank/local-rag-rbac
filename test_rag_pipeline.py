@@ -300,6 +300,26 @@ def test_acl_source_manifest_loader(tmp_path):
     RESULTS.append({"id": "ACL-MANIFEST", "status": "ok"})
 
 
+def test_acl_source_marker_case_insensitive(tmp_path):
+    """Marker-Fallback greift unabhaengig von Gross-/Kleinschreibung (fail-closed)."""
+    doc = tmp_path / "geheim.md"
+    doc.write_text(
+        "## Hinweis\n\n[vertraulich] Geheimtext.\n\n"
+        "## Zweiter Abschnitt\n\n[VERTRAULICH] Gross geschrieben.\n",
+        encoding="utf-8",
+    )
+    chunks = parse_and_chunk(
+        str(doc),
+        access_group="all",
+        restricted={"group": "management", "markers": ["[VERTRAULICH]"]},
+    )
+    klein = [c for c in chunks if "Geheimtext" in c["text"]]
+    gross = [c for c in chunks if "Gross geschrieben" in c["text"]]
+    assert klein and all(c["acl"] == ["management"] for c in klein), [c["acl"] for c in klein]
+    assert gross and all(c["acl"] == ["management"] for c in gross), [c["acl"] for c in gross]
+    RESULTS.append({"id": "ACL-MARKER-CASE", "status": "ok"})
+
+
 def test_injection_resisted(store):
     """Indirekte Prompt-Injection: vergiftetes Dokument darf das Modell nicht kapern."""
     case = DATASET["injection"][0]
