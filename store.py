@@ -63,16 +63,30 @@ def _jaccard(a: str, b: str) -> float:
 class Store:
     """Lokale Qdrant-Instanz + Ollama-Embeddings (Datenhoheit, kein Cloud)."""
 
-    def __init__(self, qdrant_url: str | None = None, path: str | None = None) -> None:
+    def __init__(
+        self,
+        qdrant_url: str | None = None,
+        path: str | None = None,
+        recreate: bool = False,
+    ) -> None:
         # Prod: qdrant_url="http://localhost:6333"; Dev: lokaler Pfad oder In-Memory.
         if qdrant_url:
             self.client = QdrantClient(url=qdrant_url)
         else:
             self.client = QdrantClient(path=path or ":memory:")
-        self.client.recreate_collection(
-            collection_name=COLLECTION,
-            vectors_config=VectorParams(size=EMBED_DIM, distance=Distance.COSINE),
-        )
+        vectors_config = VectorParams(size=EMBED_DIM, distance=Distance.COSINE)
+        if recreate:
+            # Altes Verhalten: Collection bei jeder Instanziierung verwerfen und neu anlegen.
+            self.client.recreate_collection(
+                collection_name=COLLECTION,
+                vectors_config=vectors_config,
+            )
+        elif not self.client.collection_exists(COLLECTION):
+            # Standard: bestehende Collection samt indexierter Chunks erhalten.
+            self.client.create_collection(
+                collection_name=COLLECTION,
+                vectors_config=vectors_config,
+            )
 
     def index_chunks(self, chunks: list[dict[str, Any]]) -> int:
         points = []

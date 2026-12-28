@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+import warnings
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
@@ -522,6 +523,37 @@ def test_tenant_isolation(monkeypatch):
     assert {h.source for h in hits_hr} == {"a.md", "a-hr.md"}
     assert all(h.tenant == "a" for h in hits_hr)
     RESULTS.append({"id": "TENANT1", "status": "ok"})
+
+
+def test_store_reinit_keeps_tenant_collection(monkeypatch, tmp_path):
+    """Zweite Store-Instanz auf demselben Pfad darf indexierte Chunks nicht verwerfen."""
+    monkeypatch.setattr(store_module, "get_embedding", lambda text, cfg=None: [0.1] * 1024)
+    db_path = str(tmp_path / "qdrant")
+    first = Store(path=db_path)
+    first.index_chunks([
+        {"text": "Firewall erlaubt HTTPS auf Port 443.", "source": "netz.md", "page": 1,
+         "access_group": "all", "acl": ["all"], "tenant": "a"},
+    ])
+    first.client.close()  # lokaler Qdrant haelt eine Dateisperre je Pfad
+
+    # Default recreate=False: bestehende Collection bleibt erhalten
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        second = Store(path=db_path)
+    assert not [w for w in caught if "recreate_collection" in str(w.message)], \
+        "Store darf die Collection beim Default-Init nicht neu anlegen"
+    hits = second.retrieve_secure("Firewall", ["all"], top_k=5, tenant="a")
+    assert [h.source for h in hits] == ["netz.md"]
+    second.client.close()
+
+    # recreate=True behaelt das alte Verhalten: Collection wird verworfen und neu angelegt
+    with warnings.catch_warnings(record=True) as caught_recreate:
+        warnings.simplefilter("always")
+        third = Store(path=db_path, recreate=True)
+    assert [w for w in caught_recreate if "recreate_collection" in str(w.message)]
+    assert third.client.collection_exists(store_module.COLLECTION)
+    third.client.close()
+    RESULTS.append({"id": "STORE-init", "status": "ok"})
 
 
 def test_judge_metrics(store):
